@@ -14,9 +14,9 @@ Not affiliated with or endorsed by Apple, Nothing, Qualcomm or anyone else named
 | Mobile data, Wi-Fi | Smoothness: 120 Hz, but with late frames | AirDrop, NFC, Face ID |
 | GPU drawing through Metal, touch, haptics | GPS, compass | Bluetooth sound in calls |
 | Sound, voice recorder, Bluetooth music | Sound quality | Passcode, hotspot, 5G |
-| Torch, battery, boot menu (Android or iOS) | | iMessage, FaceTime, Apple ID, App Store |
+| Torch, battery, boot menu (Android or iOS) | | Passcode, hotspot, 5G, Apple ID / App Store (wired, untested) |
 
-Apple's device identity is not imitated: no activation, FairPlay, attestation or account work is in this repository.
+Apple ID, iCloud, APNs, and App Store support via `UniXNU/AppleAuthStore` (`5dcd67f`) is integrated but not yet tested on the phone — see [docs/authstore.md](docs/authstore.md). Use a spare Apple ID.
 The current list with pass tests is in [docs/WORKING-PLAN.md](docs/WORKING-PLAN.md).
 
 ## Read this before you try anything

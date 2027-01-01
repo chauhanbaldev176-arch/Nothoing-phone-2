@@ -1,0 +1,50 @@
+Mount UniXNU/AppleAuthStore runtime overlays read-only in diting_ios27_init_data_from_os().
+Controlled by boot arg pong-authstore (default 1 when auth-lib is present; 0 disables):
+  /private/var/ngpu/auth-lib -> /usr/lib          (libunixnu_apple_auth_store.dylib)
+  /private/var/ngpu/auth-bin -> /usr/libexec      (unixnu-{anisetted,nacd,sapd} + unixnu-fp-engines/)
+  /private/var/ngpu/auth-xpc -> /System/Library/xpc (only if appsync=1 is not already mounting it)
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10101,6 +10101,33 @@
+ 	    stage2, status2, stage3, status3);
+ #undef PONG_HELPER
+ }
++
++static void
++pong_authstore_show(proc_t p, user_addr_t scratch)
++{
++	static const char lib_from[] = "/private/var/ngpu/auth-lib", lib_to[] = "/usr/lib";
++	static const char bin_from[] = "/private/var/ngpu/auth-bin", bin_to[] = "/usr/libexec";
++	static const char xpc_from[] = "/private/var/ngpu/auth-xpc", xpc_to[] = "/System/Library/xpc";
++	volatile int lib_stage = 0, lib_status = 0;
++	volatile int bin_stage = 0, bin_status = 0;
++	volatile int xpc_stage = 0, xpc_status = 0;
++	int on = 1, appsync = 0;
++	(void)PE_parse_boot_argn("pong-authstore", &on, sizeof(on));
++	if (on == 0) {
++		return;
++	}
++	(void)PE_parse_boot_argn("appsync", &appsync, sizeof(appsync));
++	native_gpu_addon_mount(p, scratch, 0x600, lib_from, sizeof(lib_from), lib_to, sizeof(lib_to),
++	    "/usr/lib/dyld", "/usr/lib/libunixnu_apple_auth_store.dylib", &lib_stage, &lib_status);
++	native_gpu_addon_mount(p, scratch, 0x600, bin_from, sizeof(bin_from), bin_to, sizeof(bin_to),
++	    "/usr/libexec/launchd_cache_loader", "/usr/libexec/unixnu-anisetted", &bin_stage, &bin_status);
++	if (appsync != 1) {
++		native_gpu_addon_mount(p, scratch, 0x600, xpc_from, sizeof(xpc_from), xpc_to, sizeof(xpc_to),
++		    "/System/Library/xpc/launchd.plist.sig", "/System/Library/xpc/authstore", &xpc_stage, &xpc_status);
++	}
++	printf("PongAuth: lib=%d/%d bin=%d/%d xpc=%d/%d (5/0 is good)\n",
++	    lib_stage, lib_status, bin_stage, bin_status, xpc_stage, xpc_status);
++}
+ 
+ static void
+ diting_ios27_init_data_from_os(proc_t p, user_addr_t scratch)
+@@ -10130,6 +10159,7 @@
+ 		pong_bbfw_stage_once(p, scratch, ctx);
+ 		pong_bbfw_show(p, scratch);
+ 		pong_appsync_show(p, scratch);
++		pong_authstore_show(p, scratch);
+ 		return;
+ 	}
+ 

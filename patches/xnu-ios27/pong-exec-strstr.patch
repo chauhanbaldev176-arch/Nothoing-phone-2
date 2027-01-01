@@ -1,0 +1,15 @@
+Provide strstr() in bsd/kern/kern_exec.c for apple-auth-store-inject.patch.
+XNU exposes strnstr(); bounding it by strlen(text) stops at the end of either string.
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -93,6 +93,9 @@
+ #include <sys/malloc.h>
+ #include <sys/namei.h>
+ #include <sys/mount_internal.h>
++#include <string.h>
++/* strstr is not in the kernel; strnstr also stops at the end of either string. */
++#define strstr(text, find) strnstr((text), (find), strlen(text))
+ #include <sys/vnode_internal.h>
+ #include <sys/file_internal.h>
+ #include <sys/stat.h>
