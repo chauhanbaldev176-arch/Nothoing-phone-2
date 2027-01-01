@@ -1,0 +1,48 @@
+Enforce a Jetsam memory-limit floor (256 MB active non-fatal / 192 MB inactive) for
+unixnu-nacd, unixnu-anisetted, and unixnu-sapd inside memstat_set_memlimits_locked().
+Applied after pong-gpu-memlimits.patch so both floor helpers compose cleanly.
+iOS 27 launchd and runningboardd ignore per-job JetsamProperties in launchd.plist
+and clamp unlisted daemons to the 6 MB Daemon Global hard limit.
+
+diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
+--- a/bsd/kern/kern_memorystatus.c
++++ b/bsd/kern/kern_memorystatus.c
+@@ -293,6 +293,30 @@ native_gpu_memlimit_floor_locked(proc_t p, int32_t *active, int32_t *inactive)
+ 	*inactive = native_gpu_memlimit_floored(*inactive, floor_mb);
+ }
+ 
++static void
++pong_authstore_jetsam_floor(proc_t p, int32_t *active_limit, int32_t *inactive_limit,
++    memlimit_options_t *options)
++{
++	const char *name = proc_best_name(p);
++	int32_t floor_active = 256, floor_inactive = 192;
++
++	if (name == NULL) {
++		return;
++	}
++	if (strcmp(name, "unixnu-nacd") != 0 &&
++	    strcmp(name, "unixnu-anisetted") != 0 &&
++	    strcmp(name, "unixnu-sapd") != 0) {
++		return;
++	}
++	if (*active_limit > 0 && *active_limit < floor_active) {
++		*active_limit = floor_active;
++		*options &= ~MEMLIMIT_ACTIVE_FATAL;
++	}
++	if (*inactive_limit > 0 && *inactive_limit < floor_inactive) {
++		*inactive_limit = floor_inactive;
++	}
++}
++
+ void native_memorystatus_gpu_client(void);
+ void
+ native_memorystatus_gpu_client(void)
+@@ -3386,6 +3410,7 @@ memstat_set_memlimits_locked(proc_t p, int32_t active_limit,
+ 		inactive_limit, ((options & MEMLIMIT_INACTIVE_FATAL) ? "F" : "NF"));
+ 
+ 	native_gpu_memlimit_floor_locked(p, &active_limit, &inactive_limit);
++	pong_authstore_jetsam_floor(p, &active_limit, &inactive_limit, &options);
+ 
+ 	p->p_memstat_memlimit_active = active_limit;
+ 	p->p_memstat_memlimit_inactive = inactive_limit;
