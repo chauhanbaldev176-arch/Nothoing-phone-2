@@ -1,0 +1,26 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -1469,6 +1469,23 @@
+       }
+    }
+ 
++   /* TU_SMALL_SYSMEM=1: a pass over a small area (a step of a blur chain) costs more in tile memory setup and cache flushes than in
++    * bandwidth. Ahead of the lazy rule below, which keeps such a pass in GMEM for its never stored attachment: that one gets memory for
++    * good, so every image is bounded too. Not where pipelines read the attachment they draw to: SYSMEM draws those one by one. */
++   static const bool small_sysmem = getenv("TU_SMALL_SYSMEM") != NULL;
++   if (small_sysmem && !cmd->state.per_layer_render_area && !cmd->state.rp.sysmem_single_prim_mode &&
++       cmd->state.render_areas[0].extent.width * cmd->state.render_areas[0].extent.height <= 640 * 256) {
++      bool small = true;
++      for (unsigned i = 0; i < cmd->state.pass->attachment_count; i++) {
++         const struct tu_image_view *iview = cmd->state.attachments[i];
++         small &= !iview || iview->image->vk.extent.width * iview->image->vk.extent.height <= 512 * 1024;
++      }
++      if (small) {
++         cmd->state.rp.gmem_disable_reason = "Small render area";
++         return true;
++      }
++   }
++
+    /* An attachment in lazily allocated memory that has none yet (a transient attachment, Metal's memoryless texture) keeps none in
+     * GMEM rendering, where it lives in tile memory alone, while SYSMEM rendering makes its memory for good
+     * (tu_allocate_transient_attachments). The autotuner's choice, SYSMEM by default for passes of few draws, is a matter of bandwidth,

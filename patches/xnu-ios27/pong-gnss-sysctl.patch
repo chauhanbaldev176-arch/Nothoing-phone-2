@@ -1,0 +1,22 @@
+gpsd's sandbox forbids sysctl-write, so it could not switch on the modem's receiver (calls-28). Only our two entries skip that
+question; their handler (drivers/PongModem/PongModem27.cpp) answers nobody but Apple's gpsd.
+
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -1926,11 +1926,14 @@
+ 	 * sandbox refuses the read, and a page size of -1 refused every IOSurface it was to draw into.
+ 	 */
+ 	const bool page_size_read = namelen == 2 && name[0] == CTL_HW && name[1] == HW_PAGESIZE && req->newptr == USER_ADDR_NULL;
++	const bool pong_gnss = oid->oid_parent == &sysctl__kern_children &&
++	    (strcmp(oid->oid_name, "pong_gnss") == 0 || strcmp(oid->oid_name, "pong_gnss_hint") == 0 ||
++	     strcmp(oid->oid_name, "pong_sensors") == 0);
+ #if DEVELOPMENT || DEBUG
+ 	const bool diting_diag_write = oid->oid_name && strcmp(oid->oid_name, "diting_diagnostic") == 0 && req->oldptr == USER_ADDR_NULL && req->newptr != USER_ADDR_NULL;
+-	if (!from_kernel && !page_size_read && !diting_diag_write) {
++	if (!from_kernel && !page_size_read && !diting_diag_write && !pong_gnss) {
+ #else
+-	if (!from_kernel && !page_size_read) {
++	if (!from_kernel && !page_size_read && !pong_gnss) {
+ #endif
+ 		error = mac_system_check_sysctlbyname(kauth_cred_get(),
+ 		    namestring,

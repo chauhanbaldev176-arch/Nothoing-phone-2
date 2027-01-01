@@ -1,0 +1,195 @@
+schema_version = 2
+
+# Nothing Phone (2) "pong" (SM8475 / cape, 12 GiB): UniXNU iOS 27.2.1 (24B156), RAM-only.
+# Derived from UniXNU-diting (Redmi K50 Ultra, same SoC); every change is listed in PORTING-PONG.md.
+# RAM-ONLY RULE: the phone's storage is never written. The only phone command is `fastboot boot`.
+# There is no boot_b flash, no userdata/UFS install and no UFS firmware pack (see
+# work/ram-boot-design.md).
+
+[board]
+name = "pong"
+soc = "SM8475"
+soc_source = "sm8475"
+# Installed into the UniXNU checkout by scripts/install-unixnu-inputs.py / scripts/build-pong-ios27.py.
+os_profile = "ios-27.2.1-24B156"
+description = "Nothing Phone (2) (pong/SM8475): UniXNU RAM-only bring-up targeting iOS 27.2.1 (24B156)"
+kit = "pong"
+
+[ipsw]
+url = "https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/iPhone18,2_27.2.1_24B156_Restore.ipsw"
+product = "iPhone18,2"
+version = "27.2.1"
+build = "24B156"
+device_class = "v54ap"
+variant = "Customer Erase Install (IPSW)"
+chip_id = 0x8150
+board_id = 0x0e
+fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+
+[device_tree]
+source = "device:dts/pong.dts"
+include_dirs = ["soc:dts"]
+
+[kernel]
+defconfig = "pong_ios27_defconfig"
+config_fragments = ["arch:configs/common.config", "os:configs/ios.config"]
+patch_series = ["arch:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu-ios27/series"]
+# patches/wifi/series (NativeRamBlock volatile seed) is applied by build-pong-ios27-drivers.py
+# to a private driver copy; it is not an XNU series.
+archives = [
+  "build-corecrypto-14.py", "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform", "component:ArmCpu", "build-libpthread-kernel.py",
+  "build-pong-ios27-drivers.py --tree .",
+]
+
+# iOS 27.2.1 arm64e MH_FILESET strict prelink (unchanged from diting: kernel-side, not board-side).
+[kernel.prelink]
+tool = "kits/XnuPrelink/emit_prelink.py"
+kernel = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped"  # sealed; .noctf fails the corecrypto POST
+slide = "0"
+early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffe000927b430"
+extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--fileset-no-reference-order"]
+roots = [
+  "com.apple.kec.corecrypto", "com.apple.filesystems.apfs",
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.driver.AppleMobileFileIntegrity", "com.apple.security.AppleImage4",
+  "com.apple.security.Image4",  # sets the flag that lets launchd read its ignition data; dropped unless it is a root
+  "com.apple.kext.CoreTrust", "com.apple.security.sandbox",
+  "com.apple.iokit.IOStorageFamily", "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOCryptoAcceleratorFamily",
+  "com.apple.iokit.IOGPUFamily", "com.apple.iokit.IOSurface",
+  "com.apple.iokit.IOMobileGraphicsFamily", "com.apple.iokit.IOAudio2Family",
+  "com.apple.iokit.IOReportFamily",
+  "com.apple.filesystems.lifs",  # kernel half of FSKit (KPI only): without it fskitd exits at start and launchd starts it again every 10 s
+]
+
+[firmware]
+# pongPkg (platform-firmware/pongPkg) on Emilelu/uefi-mondrian e06211de (diting's base).
+# Built locally with CLANGPDB; see platform-firmware/README.md. Blob-free: no Binaries/ file
+# goes into the FD. NOT booted on a pong yet. PongStage.efi is not part of this FD (tools/pongstage).
+config = "pong"
+dsc = "Platforms/Nothing/pongPkg/pong.dsc"
+fd = "Build/pongPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+preflight = ["scripts/build-pong-hardware-dtb.py"]
+patches = [
+  "Resources/MuPatches/AsmMacroLib.patch",
+  "Resources/MuPatches/Auth-Service.patch",
+  "Resources/MuPatches/Boot-Manager.patch",
+  "Resources/MuPatches/Timer.patch",
+  "Resources/MuPatches/Usb-Bus.patch",
+]
+# Binaries is not needed: pongPkg embeds no Qualcomm blob.
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Mu_Basecore", "Silicium-ACPI",
+              "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+packages = [
+  "{uefi}",
+  "{tree}/package",
+  "{edk2}",
+  "{uefi}/Platforms/Nothing",
+  # UniXNUPkg, DarwinBootPkg and the mondrian ACPI tables are vendored here.
+  "{uefi}/Platforms/Xiaomi",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  # SamsungPkg: generic UsbfnDwc3Dxe (USB device mode on the DWC3 at 0x0A600000).
+  "{uefi}/Silicon/Samsung",
+  "{uefi}/Silicium-ACPI",
+  "{uefi}/Silicium-ACPI/Platforms/Xiaomi",
+  "{uefi}/Silicium-ACPI/Silicon/Qualcomm",
+]
+
+[firmware.defines]
+DEVICE_MODEL = "0"
+ENABLE_SECUREBOOT = "0"
+MEMORY_PROTECTION = "TRUE"
+SHIP_MODE = "FALSE"
+BUILDID_STRING = "UniXNU-Pong"
+# FD_BASE/FD_SIZE come from Resources/Configs/pong.toml (copy of platform-firmware/pong.toml).
+# The FDF reads MONDRIAN_INITRD_DISK_ENABLED (MondrianBootMemoryDxe, MONDRIANFAT1 scan). 0: the
+# PONGFAT1 initrd is published by UniXNURamDiskDxe from the SEC initrd HOB, as on diting.
+MONDRIAN_INITRD_DISK_ENABLED = "0"
+
+[payload]
+tools = true
+# Nominal capacity of the 12 GiB pong, separate from the live bank sum (configs/pong-memory-sm8475.json).
+dram_size = 0x300000000
+title = "Pong iOS 27.2.1 (RAM)"
+volume = "UNIXNU"
+# The fastboot-boot image carries kernel, loader, ADT, trust cache, GPU add-on (PONGFAT1 <= 128 MiB).
+# The root image is NOT in it: it is sent over USB into the XNU window after boot (ram-boot-design.md).
+size_mib = 112
+# DarwinBoot refuses more than 1000 bytes; keep the assembled line within 1000 bytes.
+# RAM-only vs diting: removed native-source-storage=1, diting_ufs_readwrite=1 (UFS),
+# diting_panel_hz=120 (now pong_hz, docs/gpu.md); added rd=md0, pong_ram_root=1,
+# diting_allow_unauthenticated_root=1 (rebuilt, unsealed root on md0).
+# Left out: serial=0 (XNU's default without it) and offline-legacy-unit-scale=3 (no such string in the kernel).
+# pong_ram_root=1 has no consumer yet: ram-boot-design.md component 5 (XNU mount patch) is pending.
+# The kernel checks are off in the kernel itself (pong-checks-off.patch), not by arguments here.
+kernel_args = [
+  "-v", "cpus=8", "debug=0x14e", "smp=1",
+  "armcpu-self-ipi=1", "armcpu-edge=1", "use_contiguous_hint=0",
+  "rd=md0", "pong_ram_root=1", "diting_allow_unauthenticated_root=1",
+  "diting_fast_cs=1",
+  "no-lc=1", "owner-dataprotect=1", "disable-watchdogd=1", "lite=2",
+  "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1",
+  "offline-legacy-register=1", "offline-legacy-gop=1",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1", "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1", "offline-legacy-phase=4",
+  "vsync=60", "vsync-fixed=1", "sheng-fb-half=2", "diting_backlight=1",
+  "offline-key-events=1", "aks=1", "aks-sls=3",
+  # GPU off for the first boots: CoreAnimation draws on the CPU. Turn on per image with --kernel-arg (docs/gpu.md).
+  "diting_adreno_start=0", "gpu-metal=0", "diting_metal=0", "sheng-fb-gpu=0", "gpu-addon=0",
+  "offline-hid-input=1", "offline-hid-home=1", "touch-hid=1", "diting_buttons=1",
+  "diting_adsp=2", "diting_wifi=1",
+  "diting_usb=1", "diting_panic_fastboot=1",
+  "-no_slto_panic", "kt_fixed_zones=120",
+]
+
+[payload.adt]
+# DarwinBoot window: 8 GiB (its limit) in the 9 GiB run at 0x840000000 (ram-boot-design.md). UNPROVEN on
+# SM8475 XNU (diting proved 4 GiB; mondrian's 7 GiB window did not start XNU). Test first with an
+# empty md0; fall back to "0x100000000" to reproduce diting's proven window.
+owned_memory_size = "0x200000000"
+packed_data_ramdisk = true
+unique_chip_id = "required"
+chip_id = "0x8150"
+
+# RAM-only hook consumed by tools/ram-image (separate owner) and the host send script.
+[ram_boot]
+design = "work/ram-boot-design.md"
+root_builder = "tools/ram-image/mkramroot.py"
+root_device = "md0 from /chosen/memory-map/RAMDisk (resident ramdisk sent over USB by PongStage.efi)"
+data = "NativeRamBlock volatile seed from /chosen/memory-map/PackedRAMDisk (patches/wifi/series)"
+data_volume_uuid = "24B15600-2721-4D17-9A56-D17124B15601"
+root_cap_mib = 3584
+max_download_bytes = 805306368
+# ADSP/Wi-Fi firmware travel in RAM (PongStage payload), never in a UFS PWF2 pack.
+firmware = ["adsp.mdt+adsp.b00..b25 (squashed)", "qca6490: amss.bin amss20.bin m3.bin regdb.bin bdwlan.*",
+            "a730_sqe.fw gmu_gen70000.bin a730_zap.mdt/b00-b02 (linked into the kernel)"]
+ufs = "never attached: build-pong-ios27-bootimg.py omits ufshc from the ADT; NativeUfs forces writable=false"
+
+[package]
+unixnu = "../refs/UniXNU"
+
+[package.defconfig]
+"ios-27.2.1-24B156" = "pong_ios27_defconfig"
+
+[bootimg]
+# Compiled by scripts/build-pong-hardware-dtb.py at the firmware preflight step; the same bytes
+# are embedded in the FD (pongPkg/FdtBlob/sm8475-nothing-pong.dtb) and appended to the kernel slot.
+dtb = "build/pong/pong.dtb"
+# v4 `fastboot boot` template from platform-firmware/make-bootimg.py: kernel = gzip(BootShim+FD)+DTB,
+# empty ramdisk, os_version/os_patch_level 0. build-pong-ios27-bootimg.py --template fills the
+# ramdisk with PONGFAT1 (pass it with --template or DITING_BOOT_TEMPLATE). Not the core's
+# [bootimg] template table (a pinned v0 image), so no template key here. FLASHING DISABLED.
+
+[bootimg.image]
+# Spec product boot/boot.img (v0 header, bare payload.img ramdisk). The image actually sent is the
+# v4 PONGFAT1 image from scripts/build-pong-ios27-bootimg.py, delivered ONLY with `fastboot boot`.
+header_version = 0
+pagesize = 4096

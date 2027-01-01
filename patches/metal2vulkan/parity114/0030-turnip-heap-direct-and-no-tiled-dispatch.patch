@@ -1,0 +1,40 @@
+--- a/crates/metal2vulkan-runtime/src/texture/heap.rs
++++ b/crates/metal2vulkan-runtime/src/texture/heap.rs
+@@ -238,7 +238,7 @@
+ use metal2vulkan::metal::format::{footprint, is_depth_stencil, ycbcr_format, Footprint};
+ use metal2vulkan::metal::{PixelFormat, TextureType, TextureUsage};
+ use metal2vulkan::vk::{
+-    Format, FormatFeatureFlags2, ImageAspectFlags, ImageUsageFlags, SampleCountFlags,
++    DriverId, Format, FormatFeatureFlags2, ImageAspectFlags, ImageUsageFlags, SampleCountFlags,
+ };
+ use std::ptr::NonNull;
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+@@ -1802,7 +1802,14 @@
+                 multisample: layout.samples > 1,
+                 shadowable: shadowable(&image.plan, metal.size),
+             };
+-            match held_to_metal(images, metal, shape) {
++            let turnip = self.properties().description.driver_id == Some(DriverId::MESA_TURNIP);
++            let bound = turnip
++                && image.route == AliasRoute::Direct
++                && !(shape.multisample || shape.four_two_two || measured_route);
++            let held = match held_to_metal(images, metal, shape) {
++                HeldToMetal::Shadow if bound => HeldToMetal::Nothing,
++                held => held,
++            };
++            match held {
+                 HeldToMetal::Images => size_and_align = metal,
+                 HeldToMetal::Shadow => {
+                     // A multisample image, which no copy of rows shadows, lies in memory of its
+@@ -2780,6 +2787,11 @@
+     /// whose moves fit the device (`HeapTiledCopies::fit`); a multisample one, whose samples the
+     /// device moves to and from a buffer ([`sample_moves_run`](Self::sample_moves_run)).
+     fn tiles_serve(&self, plan: &ImagePlan, tiled: &TiledTexture, size: u64) -> bool {
++        if self.properties().description.driver_id == Some(DriverId::MESA_TURNIP)
++            && plan.samples == SampleCountFlags::COUNT_1
++        {
++            return false;
++        }
+         let copies = ImageUsageFlags::TRANSFER_SRC | ImageUsageFlags::TRANSFER_DST;
+         let (planes, tight_len) = tight_planes(plan);
+         plan.usage.contains(copies)

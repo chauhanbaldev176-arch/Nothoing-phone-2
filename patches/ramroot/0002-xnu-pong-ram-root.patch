@@ -1,0 +1,114 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -27,6 +27,16 @@
+ 					owner_authorized = 1;
+ 				}
+ 			}
++			if (autherr && !owner_authorized && rootvnode) {
++				/* pong_ram_root: the md0 root is a rebuilt, unsealed APFS volume; code signatures are untouched. */
++				unsigned pong_ram = 0, pong_allow = 0;
++				if (PE_parse_boot_argn("pong_ram_root", &pong_ram, sizeof(pong_ram)) && pong_ram == 1 &&
++				    PE_parse_boot_argn("diting_allow_unauthenticated_root", &pong_allow, sizeof(pong_allow)) && pong_allow == 1 &&
++				    (vfs_flags(vnode_mount(rootvnode)) & MNT_RDONLY)) {
++					printf("DITING_INIT: pong_ram_root: unsealed md0 root accepted (autherr=%d)\n", autherr);
++					owner_authorized = 1;
++				}
++			}
+ #endif
+ 			if (autherr && !owner_authorized) {
+ 				panic("rootvp not authenticated after mounting");
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7,6 +7,7 @@
+ extern int native_diting_ufs_volume_device(const char *uuid, int kind, dev_t *device, char *path, size_t pathSize) __attribute__((weak_import));
+ extern int native_diting_ufs_data_volume_device(const char *uuid, dev_t *device, char *path, size_t pathSize, uint64_t *bytes) __attribute__((weak_import));
+ extern int native_diting_publish_boot_manifest(const char *os_uuid, const char *sys_uuid) __attribute__((weak_import));
++extern int native_ram_block_volume_device(const char *uuid, dev_t *device, char *path, size_t pathSize) __attribute__((weak_import));
+ extern void commpage_update_dyld_flags(uint64_t);
+ extern volatile int native_bindfs_boot_mount;
+ 
+@@ -69,11 +70,13 @@
+ static void
+ diting_ios27_mount_volumes(proc_t p, user_addr_t scratch)
+ {
+-	unsigned enabled = 0;
+-	if (!PE_parse_boot_argn("native-source-storage", &enabled, sizeof(enabled)) || enabled != 1) {
++	unsigned enabled = 0, ram_root = 0;
++	/* pong_ram_root=1: / is md0 (OS and SystemOS merged), Data is NativeRamBlock's volatile seed; no UFS. */
++	(void)PE_parse_boot_argn("pong_ram_root", &ram_root, sizeof(ram_root));
++	if (ram_root != 1 && (!PE_parse_boot_argn("native-source-storage", &enabled, sizeof(enabled)) || enabled != 1)) {
+ 		return;
+ 	}
+-	if (!native_diting_ufs_volume_device) {
++	if (ram_root != 1 && !native_diting_ufs_volume_device) {
+ 		printf("DITING_INIT: native_diting_ufs_volume_device absent\n");
+ 		return;
+ 	}
+@@ -86,6 +89,18 @@
+ 	int err = 0;
+ 	int32_t res = 0;
+ 
++	if (ram_root == 1) {
++		/* What the SystemOS union mount gives below is already in the md0 root. */
++		printf("DITING_INIT: pong_ram_root: md0 root, SystemOS merged, no union mount\n");
++		dyld_flags |= UINT64_C(8);
++		commpage_update_dyld_flags(dyld_flags);
++		if (native_diting_publish_boot_manifest) {
++			int bm = native_diting_publish_boot_manifest(os_uuid, sys_uuid);
++			printf("DITING_INIT: boot-manifest-hash published=%d\n", bm);
++		}
++		goto mount_data;
++	}
++
+ 	/* Mark root IOMedia with EmbeddedDeviceTypeRoot. */
+ 	(void)native_diting_ufs_volume_device(os_uuid, 0, &dev, dev_path, sizeof(dev_path));
+ 	printf("DITING_INIT: OS root bound dev=%s\n", dev_path[0] ? dev_path : "(none)");
+@@ -128,11 +143,15 @@
+ 		printf("DITING_INIT: SystemOS UUID %s not found\n", sys_uuid);
+ 	}
+ 
++mount_data:
+ 	/* Mount writable Data on /private/var. */
+ 	dev = NODEV;
+ 	dev_path[0] = 0;
+-	if (native_diting_ufs_data_volume_device &&
+-	    native_diting_ufs_data_volume_device(data_uuid, &dev, dev_path, sizeof(dev_path), &data_bytes)) {
++	if (ram_root == 1 ?
++	    (native_ram_block_volume_device &&
++	    native_ram_block_volume_device(data_uuid, &dev, dev_path, sizeof(dev_path))) :
++	    (native_diting_ufs_data_volume_device &&
++	    native_diting_ufs_data_volume_device(data_uuid, &dev, dev_path, sizeof(dev_path), &data_bytes))) {
+ 		uint8_t payload[0x150] = {0};
+ 		user64_addr_t spec = scratch + 0x160;
+ 		uint16_t mode = 1;
+diff --git a/bsd/kern/kern_sysctl.c b/bsd/kern/kern_sysctl.c
+--- a/bsd/kern/kern_sysctl.c
++++ b/bsd/kern/kern_sysctl.c
+@@ -2361,6 +2361,25 @@
+ 	char buf[BOOT_LINE_LENGTH];
+ 
+ 	strlcpy(buf, PE_boot_args(), BOOT_LINE_LENGTH);
++#if DEVELOPMENT || DEBUG
++	/*
++	 * pong_ram_root: launchd takes "rd=md0" for the restore environment (HakiOS patch 0006) and runs
++	 * only the restore boot tasks. The kernel has rooted on md0 already; user space sees the line
++	 * without that word.
++	 */
++	unsigned pong_ram = 0;
++	if (PE_parse_boot_argn("pong_ram_root", &pong_ram, sizeof(pong_ram)) && pong_ram == 1) {
++		for (char *w = buf; (w = strnstr(w, "rd=md", (size_t)(buf + sizeof(buf) - w))) != NULL;) {
++			if (w == buf || w[-1] == ' ') {
++				while (*w != '\0' && *w != ' ') {
++					*w++ = ' ';
++				}
++			} else {
++				w++;
++			}
++		}
++	}
++#endif
+ 	error = sysctl_io_string(req, buf, BOOT_LINE_LENGTH, 0, NULL);
+ 	return error;
+ }

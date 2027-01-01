@@ -1,0 +1,13 @@
+Our drivers call this to keep their polling workers on the slow cores (DitingCpuPolicy27.cpp, pong_thread_slow).
+
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -9914,7 +9914,7 @@
+ 
+ #if DEVELOPMENT || DEBUG
+ extern kern_return_t thread_soft_bind_cluster_id(thread_t thread, uint32_t cluster_id, thread_bind_option_t options);
+-__private_extern__ kern_return_t
++kern_return_t
+ thread_soft_bind_cluster_id(thread_t thread, uint32_t cluster_id, thread_bind_option_t options)
+ {
+ #if __AMP__

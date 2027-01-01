@@ -1,0 +1,32 @@
+pong-idle-flush=0: every core emptied its L1 data cache by set and way before each WFI, thousands of times a second, and then read it
+all back. That is for cores that lose coherence in idle; Arm's stay coherent in WFI, and firmware cleans the cache before it cuts power.
+
+From unixnu-elden dc8756a, xnu-patches/elden-24b156-idle-flush.patch (elden-idle-flush, off by default there). BSD-2-Clause-Patent; the
+changed file is APSL-2.0. Default here: as before (1), until pong has run with 0.
+
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+index 6fcaadf..fd2379d 100644
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -123,6 +123,10 @@ extern void arm64_retention_wfi(void);
+ //  1 : normal
+ //  2 : overhead simulation (delay & flags)
+ TUNABLE(unsigned int, wfi, "wfi", 1);
++#if !defined(APPLE_ARM64_ARCH_FAMILY)
++/* 0: do not empty this core's L1 data cache before each WFI. The core keeps its cache, and stays coherent, in WFI. */
++static TUNABLE(unsigned int, pong_idle_flush, "pong-idle-flush", 0);
++#endif
+ #if DEVELOPMENT || DEBUG
+ 
+ // wfi_flags
+@@ -599,7 +603,9 @@ cpu_idle(void)
+ 
+ 	if (wfi) {
+ #if !defined(APPLE_ARM64_ARCH_FAMILY)
+-		platform_cache_idle_enter();
++		if (pong_idle_flush) {
++			platform_cache_idle_enter();
++		}
+ #endif
+ 
+ #if HAS_MTE

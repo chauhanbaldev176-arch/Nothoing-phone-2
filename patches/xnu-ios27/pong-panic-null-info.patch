@@ -1,0 +1,35 @@
+A panic without a panic region looped for ever, or asserted again and again, instead of being printed and restarting the phone.
+
+From UniXNU ccd2dc1, patches/xnu-12377/arm-save-panic-info-null-guard.patch and pe-nested-panic-null-info.patch, unchanged.
+BSD-2-Clause-Patent; the changed files are APSL-2.0.
+
+diff --git a/osfmk/arm/model_dep.c b/osfmk/arm/model_dep.c
+index be2252c..0f8e9cb 100644
+--- a/osfmk/arm/model_dep.c
++++ b/osfmk/arm/model_dep.c
+@@ -948,7 +948,10 @@ SavePanicInfo(
+ 	 * and see your PC here, look down a few frames to see your
+ 	 * early-boot panic there.
+ 	 */
+-	while (!panic_info || panic_info->eph_panic_log_offset == 0) {
++	if (!panic_info) {
++		return;
++	}
++	while (panic_info->eph_panic_log_offset == 0) {
+ 		// rdar://87170225 (PanicHardening: audit panic code for naked spinloops)
+ 		// rdar://88094367 (Add test hooks for panic at different stages in XNU)
+ 		;
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 70c5956..0d17e05 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -727,8 +727,7 @@ PE_update_panicheader_nestedpanic()
+ 	 * if the panic header pointer is bogus (e.g. someone stomped on it) then bail.
+ 	 */
+ 	if (!panic_info) {
+-		/* if this happens in development then blow up bigly */
+-		assert(panic_info);
++		/* Platforms without a panic region keep panic_info NULL; avoid recursive asserts on nested panics. */
+ 		return;
+ 	}
+ 

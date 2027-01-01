@@ -1,0 +1,37 @@
+Mounting SystemOS over "/" released the old root directory twice for the kernel process. The missing count showed at the next restart:
+panic in vnode_rele_ext, "usecount -ve", while Data was being unmounted.
+
+From unixnu-elden dc8756a, xnu-patches/elden-24b156-checkdirs-kernproc-ref.patch, unchanged. BSD-2-Clause-Patent; the changed file is
+APSL-2.0. UniXNU 4a9aab7 (rootvnode-union-refcount.patch) takes the missing count in native_owner_cache_prepare() instead, which pong
+does not use for this mount. Do not apply both.
+
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+index e9548ab..2ee7540 100644
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -2695,6 +2695,25 @@ checkdirs_callback(proc_t p, void * arg)
+ 	vnode_t old_cvp = NULL;
+ 	vnode_t old_rvp = NULL;
+ 
++	/*
++	 * kernproc's fd_cdir owns no usecount of its own: set_rootvnode() points
++	 * it at rootvnode and shares the reference held for rootvnode, which
++	 * checkdirs() moves itself when rootvnode is covered (the union SystemOS
++	 * mount on "/"). Only repoint it here; releasing olddp as well dropped
++	 * the old root's usecount twice and panicked the reboot-time unmount
++	 * (vnode_rele_ext: usecount -ve).
++	 */
++	if (p == kernproc) {
++		proc_dirs_lock_exclusive(p);
++		proc_fdlock(p);
++		if (fdp->fd_cdir == olddp && rootvnode == olddp) {
++			fdp->fd_cdir = newdp;
++		}
++		proc_fdunlock(p);
++		proc_dirs_unlock_exclusive(p);
++		return PROC_RETURNED;
++	}
++
+ 	/*
+ 	 * XXX Also needs to iterate each thread in the process to see if it
+ 	 * XXX is using a per-thread current working directory, and, if so,

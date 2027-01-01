@@ -1,0 +1,131 @@
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -419,6 +419,7 @@
+ mod vertex_strides;
+ 
+ use bound::{Bound, EqualShapes, Now, Recorded};
++use crate::stage_trace::{self, Spent};
+ use deferral::Logged;
+ pub(crate) use deferral::{lowering, DeferredEncoders, EndInFlight};
+ #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+@@ -7159,6 +7160,7 @@
+         buffers: DrawBuffers<'_>,
+         empty: bool,
+     ) -> Result<(), Error> {
++        let mut spent = stage_trace::lap_start();
+         let Some(pipeline) = drawn_by(call, self.pipeline.as_ref(), assembly, empty)? else {
+             return Ok(());
+         };
+@@ -7314,6 +7316,7 @@
+             (&mut argument_samplers, &mut unlisted),
+             (&function_tables, &mut snapshot),
+         )?;
++        stage_trace::lap(Spent::Settle as usize, &mut spent);
+         let planes = |form: &ExtendedRange| matches!(form, ExtendedRange::Planes { .. });
+         if plan.variant.extended_range.values().any(planes) {
+             self.core.device().shared().counts.two_plane_draw();
+@@ -8594,6 +8597,7 @@
+         if let DrawPipeline::Made(made) = &draw_pipeline {
+             variant.first_use(made, specialization, &formats);
+         }
++        stage_trace::lap(Spent::Track as usize, &mut spent);
+         // Set 0's writes and the heap set's, in the last draw's storage (`LiveBind::writes`),
+         // emptied as the draw returns: their keepers hold nothing past it.
+         let mut writes = Emptied::new(&mut live.writes);
+@@ -8663,6 +8667,7 @@
+                 (self.core.set_zero(&objects, (&mut writes, offsets))?, &[])
+             }
+         };
++        stage_trace::lap(Spent::Bind as usize, &mut spent);
+         // The Vulkan draws: the binder's, the index bounds pass's two, or the index rewrite
+         // pass's one.
+         let sized = device.shared().sized_index_bind;
+@@ -9632,6 +9637,7 @@
+         if heap.is_some() && !function_tables.is_empty() {
+             self.core.retain(function_tables);
+         }
++        stage_trace::lap(Spent::Record as usize, &mut spent);
+         Ok(())
+     }
+ 
+--- a/crates/metal2vulkan-runtime/src/stage_trace.rs
++++ b/crates/metal2vulkan-runtime/src/stage_trace.rs
+@@ -121,6 +121,58 @@
+     result
+ }
+ 
++/// Where the encoding time goes, in nanoseconds since the last [`take_spent`]: the host's slots
++/// 0 to 4 and 9 to 10, and a draw's parts by [`Spent`]. Process-wide, so two threads that encode
++/// at once add up in one row.
++static SPENT: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
++static PROFILE: AtomicU8 = AtomicU8::new(0);
++
++/// A draw's parts among the slots.
++#[derive(Clone, Copy, Debug)]
++#[repr(usize)]
++pub(crate) enum Spent {
++    /// Its checks, settings, pipeline variant and binding plan.
++    Settle = 5,
++    /// Its uses, shadows, draw state and `VkPipeline`.
++    Track = 6,
++    /// Its descriptors and push bytes.
++    Bind = 7,
++    /// Its order after earlier work, its Vulkan commands and what it retains.
++    Record = 8,
++}
++
++/// Keep the times.
++pub fn enable_profile() { PROFILE.store(1, Ordering::Relaxed); }
++
++/// The start of a [`lap`]: 0, which adds nothing, where the times are not kept.
++#[inline]
++pub fn lap_start() -> u64 {
++    if PROFILE.load(Ordering::Relaxed) == 0 { 0 } else { now_nanos() }
++}
++
++/// Add the time since `since` to `slot`, and start the next lap.
++#[inline]
++pub fn lap(slot: usize, since: &mut u64) {
++    if *since != 0 {
++        let now = now_nanos();
++        SPENT[slot].fetch_add(now.saturating_sub(*since), Ordering::Relaxed);
++        *since = now;
++    }
++}
++
++/// Count one more in `slot`, where the times are kept.
++#[inline]
++pub fn count(slot: usize) {
++    if PROFILE.load(Ordering::Relaxed) != 0 {
++        SPENT[slot].fetch_add(1, Ordering::Relaxed);
++    }
++}
++
++/// The slots since the last call.
++pub fn take_spent() -> [u64; 11] {
++    std::array::from_fn(|slot| SPENT[slot].swap(0, Ordering::Relaxed))
++}
++
+ /// The host's uptime clock in nanoseconds.
+ pub fn now_nanos() -> u64 {
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -3013,6 +3013,17 @@
+     ) -> Option<(ImagePlan, vk::Image, Placement)> {
+         let shared = self.shared();
+         shared.host_copies.as_ref()?;
++        // Turnip keeps an image with host-transfer usage uncompressed, and a BGRA one linear, so
++        // each pass that draws to it pays in memory traffic. The CPU copies of a render target go
++        // through a staging buffer instead (after UniXNU-elden's 0107 patch).
++        static COMPRESSED_TARGETS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        let drawn = ImageUsageFlags::COLOR_ATTACHMENT | ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
++        if plan.usage.intersects(drawn)
++            && *COMPRESSED_TARGETS
++                .get_or_init(|| std::env::var_os("METAL2VULKAN_COMPRESSED_TARGETS").is_some())
++        {
++            return None;
++        }
+         // An image whose texel block holds more than one texel takes no host copies on a driver
+         // that copies such an image out of its host-visible memory as the memory is bound, through
+         // a row pitch whose own check it fails (`texture/host_copy.rs`, `driver_defects.rs`).

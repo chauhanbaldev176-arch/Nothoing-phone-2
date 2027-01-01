@@ -1,0 +1,103 @@
+# Turnip: the short passes of a compositor, applied after mesa-submit-failures.patch as two more bits of boot-arg tu_gen8=MASK (or
+# TU_GEN8_FIXES=MASK in one process). Without them the decisions and the command stream are the old ones.
+#   64   the autotuner: a multisampled attachment that is not stored goes to GMEM; passes of fewer than five draws are weighed when GMEM
+#        could win; a draw that reads its attachments counts what it reads; a pass is known by the shape of its transient images, which
+#        are new objects in every frame. (Its author measured 2.0 ms against 4.5-5.0 ms for a 4-sample pass on an Adreno 840 tablet.)
+#        yzddmr6/onepluspad-2pro-macos f28ed30, userland/metal/mesa/0007 (after Droid-VM/UniXNU 527b8b7 and Thxsry/unixnu-elden 07f5582)
+#   128  the tiles outside of the render area are left out, as passes with a density map do already. The same, 0008.
+# Mesa's own code: MIT.
+# 
+# pong: both bits as TU_COMPOSITOR=1, which the plugin sets.
+--- a/src/freedreno/vulkan/tu_autotune.cc	2026-12-27 10:02:23.939200188 +0000
++++ b/src/freedreno/vulkan/tu_autotune.cc	2026-12-27 10:02:24.006611591 +0000
+@@ -827,8 +827,16 @@
+       *ptr++ = framebuffer->layers;
+ 
+       for (unsigned i = 0; i < pass->attachment_count; i++) {
++         /* (hakios) A transient image is made anew each frame: what its pass is known by is its shape. */
++         const struct tu_image *image = cmd->state.attachments[i]->image;
++         const bool transient = tu_compositor_passes() &&
++                                (image->vk.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
++
+          packed_att_properties props = {
+-            .iova = cmd->state.attachments[i]->image->iova + cmd->state.attachments[i]->view.offset,
++            .iova = (transient ? BITFIELD64_BIT(63) | (uint64_t) image->vk.format << 32 |
++                                    (uint64_t) image->vk.extent.width << 16 | image->vk.extent.height
++                               : image->iova) +
++                    cmd->state.attachments[i]->view.offset,
+             .load = pass->attachments[i].load,
+             .store = pass->attachments[i].store,
+             .load_stencil = pass->attachments[i].load_stencil,
+@@ -1777,6 +1785,17 @@
+    if (pass->has_fdm)
+       return render_mode::GMEM;
+ 
++   /* (hakios) A multisampled attachment that is resolved but not stored never leaves GMEM, while SYSMEM writes every sample and reads
++    * them back.
++    */
++   if (tu_compositor_passes()) {
++      for (uint32_t i = 0; i < pass->attachment_count; i++) {
++         const struct tu_render_pass_attachment *att = &pass->attachments[i];
++         if (att->samples > 1 && !att->store && !att->store_stencil)
++            return render_mode::GMEM;
++      }
++   }
++
+    /* SYSMEM is always a safe default mode when we can't fully engage the autotuner. From testing, we know that for an
+     * incorrect decision towards SYSMEM tends to be far less impactful than an incorrect decision towards GMEM, which
+     * can cause significant performance issues.
+@@ -1803,7 +1822,14 @@
+     *
+     * Note: If we detect a small RP to be latency sensitive, we enable the autotuner for it anyway.
+     */
+-   bool ignore_small_rp = !config.test(mod_flag::TUNE_SMALL) && rp_state->drawcall_count < 5 &&
++   /* (hakios) A compositor's passes are all this small. Those that could win in GMEM, by bandwidth_algo's own inequality with every
++    * draw covering the pass once, are worth tuning.
++    */
++   const uint64_t draw_bandwidth = rp_state->drawcall_bandwidth_per_sample_sum;
++   const bool may_prefer_gmem = tu_compositor_passes() && rp_state->drawcall_count > 0 &&
++                                (pass->sysmem_bandwidth_per_pixel + draw_bandwidth) * 10 >
++                                   uint64_t(pass->gmem_bandwidth_per_pixel) * 11 + draw_bandwidth;
++   bool ignore_small_rp = !config.test(mod_flag::TUNE_SMALL) && rp_state->drawcall_count < 5 && !may_prefer_gmem &&
+                           (!latency_info || !latency_info->seen_latency_spike);
+ 
+    if (!enabled || simultaneous_use || ignore_small_rp)
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc	2026-12-27 10:02:23.939356388 +0000
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc	2026-12-27 10:02:24.006713191 +0000
+@@ -4013,6 +4013,8 @@
+                      continue;
+                } else {
+                   tu_calc_bin_visibility(cmd, tile, fdm_offsets);
++                  if (tu_compositor_passes() && !tile->visible_views)
++                     continue;
+                   tu_identity_frag_area(cmd, tile);
+                }
+ 
+@@ -8444,6 +8446,12 @@
+    rp->drawcall_bandwidth_per_sample_sum +=
+       cmd->state.bandwidth.color_bandwidth_per_sample;
+ 
++   /* (hakios) A shader that reads the attachments back moves them once more. */
++   if (tu_compositor_passes() && cmd->state.shaders[MESA_SHADER_FRAGMENT] &&
++       cmd->state.shaders[MESA_SHADER_FRAGMENT]->fs.dynamic_input_attachments_used)
++      rp->drawcall_bandwidth_per_sample_sum +=
++         cmd->state.bandwidth.color_bandwidth_per_sample;
++
+    /* add depth memory bandwidth cost */
+    const uint32_t depth_bandwidth = cmd->state.bandwidth.depth_cpp_per_sample;
+    if (cmd->vk.dynamic_graphics_state.ds.depth.write_enable)
+--- a/src/freedreno/vulkan/tu_util.h	2026-12-27 10:02:23.939782988 +0000
++++ b/src/freedreno/vulkan/tu_util.h	2026-12-27 10:02:24.006942791 +0000
+@@ -483,4 +483,12 @@
+ #define offsetof_arr(s, field, idx)                                          \
+    (offsetof(s, field) + sizeof_field(s, field[0]) * (idx))
+ 
++/* TU_COMPOSITOR=1: weigh a compositor's short passes (patches/mesa/pong/0005). */
++static inline bool
++tu_compositor_passes(void)
++{
++   static const bool on = getenv("TU_COMPOSITOR") != NULL;
++   return on;
++}
++
+ #endif /* TU_UTIL_H */

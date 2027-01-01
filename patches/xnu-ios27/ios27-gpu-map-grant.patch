@@ -1,0 +1,70 @@
+iconservicesagent's sandbox lets it open the GPU driver (native_sandbox_grant) but not map its memory (IOConnectMapMemory64, message
+2863), so Turnip gave it no device: "Diting Metal: runtime refused device status=0xffffffff", and Settings' icons stayed grey or were
+drawn by the CPU. The grant now covers mapping and unmapping on connections of the service that carries it, and nothing else. The first
+16 refusals of any program are logged ("ipc_kobject: message N refused to pid P").
+
+Finding and message numbers from unixnu-elden dc8756a, xnu-patches/zzwd-native-adreno-kobj-map-memory.patch (24B156, kr 0x35), written anew
+on top of this tree's NativeSandboxGrantProcess. BSD-2-Clause-Patent; the changed files are APSL-2.0. That pong's refusal is this one is
+likely, not proven: the log line has no reason.
+
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index ff0abed..90a362e 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4832,6 +4832,23 @@ is_io_connect_map_shared_memory
+ 
+ 	return err;
+ }
++/* The service's grant (native_sandbox_grant) covers mapping its memory too, which some profiles refuse after the open. */
++extern "C" io_object_t iokit_lookup_connect_port(ipc_port_t port);
++extern "C" bool native_iokit_connect_may_map(ipc_port_t port);
++bool
++native_iokit_connect_may_map(ipc_port_t port)
++{
++	io_object_t connect = iokit_lookup_connect_port(port);
++	if (!connect) {
++		return false;
++	}
++	IOUserClient * client = OSDynamicCast(IOUserClient, connect);
++	IOService * provider = client ? client->getProvider() : NULL;
++	bool may = provider && native_sandbox_grant(provider);
++	iokit_remove_connect_reference(connect);
++	return may;
++}
++
+ /* Routine io_connect_map_memory_into_task */
+ kern_return_t
+ is_io_connect_map_memory_into_task
+diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+index d4272a1..4967a87 100644
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -454,6 +454,11 @@ ipc_kobject_alloc_mig_error(void)
+  *	Conditions:
+  *		Nothing locked.
+  */
++#if CONFIG_MACF
++extern bool native_iokit_connect_may_map(ipc_port_t port);
++extern int proc_selfpid(void);
++#endif
++
+ static kern_return_t
+ ipc_kobject_server_internal(
+ 	__unused ipc_port_t port,
+@@ -569,7 +574,15 @@ ipc_kobject_server_internal(
+ 		/* No index registered by Sandbox, or not in filter mask: evaluate policy. */
+ 		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
+ 		    request_msgh_id, idx);
+-		if (kr != KERN_SUCCESS) {
++		/* 2863, 2864: IOConnectMapMemory64 and IOConnectUnmapMemory64, on the native GPU driver's connection only. */
++		if (kr != KERN_SUCCESS &&
++		    !((request_msgh_id == 2863 || request_msgh_id == 2864) &&
++		    ip_type(port) == IKOT_IOKIT_CONNECT && native_iokit_connect_may_map(port))) {
++			static uint32_t refused;
++			if (refused < 16) {
++				refused++;
++				printf("ipc_kobject: message %d refused to pid %d by its sandbox (0x%x)\n", request_msgh_id, proc_selfpid(), kr);
++			}
+ 			ipc_kobject_set_reply_error_status(reply, kr);
+ 			goto skip_kobjcall;
+ 		}

@@ -1,0 +1,181 @@
+Storage on pong, two things iOS expects of one shared, encrypted APFS container and our three plain ones lack.
+1. iPhone Storage and About: Data (/private/var) reports the size of iOS, SystemOS and Data together, and
+   /private/preboot what SystemOS uses. Free space stays Data's own. Sizes come from NativeUfs.
+2. Making a file or folder with Data Protection class A, B or "when user inactive" works: APFS refuses these on an
+   unencrypted volume, so the class goes into the attribute that already keeps classes set later (owner-dataprotect=1).
+   Nothing on the volume is converted, and nothing is encrypted.
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9139,6 +9139,9 @@
+ #if DEVELOPMENT || DEBUG
+ extern int native_diting_ufs_volume_device(const char *uuid, int kind, dev_t *device, char *path, size_t pathSize) __attribute__((weak_import));
+ extern int native_diting_ufs_data_volume_device(const char *uuid, dev_t *device, char *path, size_t pathSize, uint64_t *bytes) __attribute__((weak_import));
++extern uint64_t native_diting_ufs_window_bytes(const char *name) __attribute__((weak_import));
++extern mount_t native_storage_data, native_storage_preboot;
++extern uint64_t native_storage_os_bytes, native_storage_systemos_bytes;
+ extern int native_diting_publish_boot_manifest(const char *os_uuid, const char *sys_uuid) __attribute__((weak_import));
+ extern int native_ram_block_volume_device(const char *uuid, dev_t *device, char *path, size_t pathSize) __attribute__((weak_import));
+ extern void commpage_update_dyld_flags(uint64_t);
+@@ -10095,6 +10098,18 @@
+ 	vnode_put(covered);
+ }
+ 
++static mount_t
++diting_ios27_mount_at(const char *path)
++{
++	vnode_t vp = NULLVP;
++	mount_t mp = NULL;
++	if (vnode_lookup(path, 0, &vp, vfs_context_current()) == 0) {
++		mp = vnode_mount(vp);
++		vnode_put(vp);
++	}
++	return mp;
++}
++
+ static void
+ diting_ios27_mount_volumes(proc_t p, user_addr_t scratch)
+ {
+@@ -10214,6 +10229,12 @@
+ 				}
+ 			}
+ 			printf("DITING_INIT: cryptex view mkdir=%d/%d bind=%d/%d/%d\n", e1, e2, b1, b2, b3);
++			if (native_diting_ufs_window_bytes) {   /* see vfs_getattr */
++				native_storage_os_bytes = native_diting_ufs_window_bytes("OS");
++				native_storage_systemos_bytes = native_diting_ufs_window_bytes("SystemOS");
++				native_storage_preboot = b1 ? NULL : diting_ios27_mount_at("/private/preboot");
++				native_storage_data = diting_ios27_mount_at("/private/var");
++			}
+ 			/* Drop stale MobileGestalt cache if present from another OS build. */
+ 			static const char mg[] = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist";
+ 			struct unlink_args ureq = {.path = scratch + 0xc00};
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -748,6 +748,32 @@
+ 	return &mp->mnt_vfsstat;
+ }
+ 
++/*
++ * An iPhone keeps iOS, its system files and Data in one APFS container, and iPhone Storage does its sums that way: used =
++ * the size of /private/var less what is free, System = what "/" and /private/preboot use. Here the three are containers
++ * of their own and /private/preboot is a view of a folder in Data, so System came out larger than everything used. Data
++ * answers with the size of all three (free space stays its own) and /private/preboot with what SystemOS takes.
++ * Set once by diting_ios27_mount_volumes; the mounts are only compared.
++ */
++mount_t native_storage_data, native_storage_preboot;
++uint64_t native_storage_os_bytes, native_storage_systemos_bytes;
++
++static void
++native_storage_one_container(mount_t mp, struct vfs_attr *vfa)
++{
++	uint64_t bsize = VFSATTR_IS_SUPPORTED(vfa, f_bsize) ? vfa->f_bsize : mp->mnt_vfsstat.f_bsize;
++	if (bsize == 0) {
++		return;
++	}
++	if (mp == native_storage_data) {
++		if (VFSATTR_IS_SUPPORTED(vfa, f_blocks)) {
++			vfa->f_blocks += (native_storage_os_bytes + native_storage_systemos_bytes) / bsize;
++		}
++	} else if (mp == native_storage_preboot && VFSATTR_IS_ACTIVE(vfa, f_bused)) {
++		VFSATTR_RETURN(vfa, f_bused, native_storage_systemos_bytes / bsize);
++	}
++}
++
+ int
+ vfs_getattr(mount_t mp, struct vfs_attr *vfa, vfs_context_t ctx)
+ {
+@@ -756,6 +782,7 @@
+ 	if ((error = VFS_GETATTR(mp, vfa, ctx)) != 0) {
+ 		return error;
+ 	}
++	native_storage_one_container(mp, vfa);
+ 
+ 	/*
+ 	 * If we have a filesystem create time, use it to default some others.
+@@ -3621,6 +3648,9 @@
+ };
+ #endif /* 0 */
+ 
++static uint32_t native_dataprotect_create_begin(vnode_t dvp, struct vnode_attr *vap);
++static void native_dataprotect_create_end(uint32_t class, vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx);
++
+ int
+ VNOP_COMPOUND_OPEN(vnode_t dvp, vnode_t *vpp, struct nameidata *ndp, int32_t flags, int32_t fmode, uint32_t *statusp, struct vnode_attr *vap, vfs_context_t ctx)
+ {
+@@ -3656,7 +3686,9 @@
+ 		panic("Don't want create, but have a vap?");
+ 	}
+ 
++	uint32_t class = want_create ? native_dataprotect_create_begin(dvp, vap) : 0;
+ 	_err = (*dvp->v_op[vnop_compound_open_desc.vdesc_offset])(&a);
++	native_dataprotect_create_end(class, _err == 0 && (*a.a_status & COMPOUND_OPEN_STATUS_DID_CREATE) ? *vpp : NULLVP, vap, ctx);
+ 	if (want_create) {
+ 		if (_err == 0 && *vpp) {
+ 			DTRACE_FSINFO(compound_open, vnode_t, *vpp);
+@@ -3720,7 +3752,9 @@
+ 	a.a_vap = vap;
+ 	a.a_context = ctx;
+ 
++	uint32_t class = native_dataprotect_create_begin(dvp, vap);
+ 	_err = (*dvp->v_op[vnop_create_desc.vdesc_offset])(&a);
++	native_dataprotect_create_end(class, _err == 0 ? *vpp : NULLVP, vap, ctx);
+ 	if (_err == 0 && *vpp) {
+ 		DTRACE_FSINFO(create, vnode_t, *vpp);
+ 	}
+@@ -3798,6 +3832,36 @@
+ 	uio_free(uio);
+ }
+ 
++/*
++ * The same for a class given when a file or folder is made. APFS refuses A, B and "when user inactive" (1, 2, 6) on such a
++ * volume with ENOTSUP, so an app saving with NSFileProtectionComplete could not save at all. Make it without the class
++ * and keep the class next to it, as when it is set later.
++ */
++static uint32_t
++native_dataprotect_create_begin(vnode_t dvp, struct vnode_attr *vap)
++{
++	uint32_t class = vap != NULL && VATTR_IS_ACTIVE(vap, va_dataprotect_class) ? vap->va_dataprotect_class : 0;
++	if ((class != 1 && class != 2 && class != 6) || !native_dataprotect_emulated(dvp)) {
++		return 0;
++	}
++	VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
++	return class;
++}
++
++/* vp: what was made, NULLVP if nothing was. */
++static void
++native_dataprotect_create_end(uint32_t class, vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	if (class == 0) {
++		return;
++	}
++	vap->va_dataprotect_class = class;
++	VATTR_SET_ACTIVE(vap, va_dataprotect_class);
++	if (vp != NULLVP) {
++		native_dataprotect_setattr(vp, vap, ctx);
++	}
++}
++
+ #if 0
+ /*
+ *#
+@@ -5189,7 +5253,9 @@
+ 	a.a_vap = vap;
+ 	a.a_context = ctx;
+ 
++	uint32_t class = native_dataprotect_create_begin(dvp, vap);
+ 	_err = (*dvp->v_op[vnop_mkdir_desc.vdesc_offset])(&a);
++	native_dataprotect_create_end(class, _err == 0 ? *vpp : NULLVP, vap, ctx);
+ 	if (_err == 0 && *vpp) {
+ 		DTRACE_FSINFO(mkdir, vnode_t, *vpp);
+ 	}
+@@ -5226,7 +5292,9 @@
+ #endif /* 0 */
+ 	a.a_reserved = NULL;
+ 
++	uint32_t class = native_dataprotect_create_begin(dvp, vap);
+ 	_err = (*dvp->v_op[vnop_compound_mkdir_desc.vdesc_offset])(&a);
++	native_dataprotect_create_end(class, _err == 0 ? *vpp : NULLVP, vap, ctx);
+ 	if (_err == 0 && *vpp) {
+ 		DTRACE_FSINFO(compound_mkdir, vnode_t, *vpp);
+ 	}

@@ -1,0 +1,3 @@
+The pong DTB is generated, not checked in: scripts/build-pong-hardware-dtb.py compiles dts/pong.dts
+and, with UNIXNU_UEFI set to the firmware checkout, writes the same bytes to
+Platforms/Nothing/pongPkg/FdtBlob/sm8475-nothing-pong.dtb (the FDF embeds that path).

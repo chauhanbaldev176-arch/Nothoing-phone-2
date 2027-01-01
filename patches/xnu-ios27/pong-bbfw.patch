@@ -1,0 +1,239 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9150,7 +9150,7 @@
+ static int
+ diting_ios27_mkdir_parents(proc_t p, user_addr_t scratch, const char *path)
+ {
+-	char current[160];
++	char current[256];   /* the baseband folder in Preboot has 175 characters */
+ 	size_t len = strlen(path);
+ 	if (len >= sizeof(current)) {
+ 		return ENAMETOOLONG;
+@@ -9848,6 +9848,218 @@
+ 	printf("DITING_INIT: LaunchServices list rebuilt removed=%d marker=%d\n", removed, err);
+ }
+ 
++/* CommCenter's baseband updater wants the content of Apple's own baseband archive, and the pointer to it, in Preboot; an iPhone's restore
++ * puts them there. The drivers' bridge takes these files from CommCenter and drops them: nothing of them reaches pong's modem.
++ * Layout after hakiosfold/QcomSdx70Baseband userspace/QcomBbfwStage.h (BSD-2-Clause-Patent). Once, with pong_cell_ui=1. */
++static int
++pong_bbfw_read(vnode_t vp, off_t at, void *to, int bytes, vfs_context_t ctx)
++{
++	int resid = 0;
++	int err = vn_rdwr(UIO_READ, vp, (caddr_t)to, bytes, at, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid,
++	    vfs_context_proc(ctx));
++	return err ? err : resid ? EIO : 0;
++}
++
++static int
++pong_bbfw_unpack(vnode_t zip, off_t at, uint32_t packed, uint32_t size, uint32_t method, const char *path, uint8_t *in, uint8_t *out,
++    uint32_t chunk, vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	z_stream z;
++	memset(&z, 0, sizeof(z));
++	z.zalloc = native_gpu_addon_zalloc;
++	z.zfree = native_gpu_addon_zfree;
++	if (method == 8 && inflateInit2(&z, -15) != Z_OK) {
++		return ENOMEM;
++	}
++	int err = vnode_open(path, O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0644, 0, &vp, ctx);
++	uint32_t left = packed, done = 0;
++	bool end = !size;
++	while (!err && !end) {
++		if (!z.avail_in && left) {
++			const uint32_t n = MIN(left, chunk);
++			if ((err = pong_bbfw_read(zip, at, in, (int)n, ctx))) {
++				break;
++			}
++			at += n;
++			left -= n;
++			z.next_in = in;
++			z.avail_in = n;
++		}
++		uint32_t made;
++		const uint8_t *from;
++		if (method == 8) {
++			z.next_out = out;
++			z.avail_out = chunk;
++			const int r = inflate(&z, Z_NO_FLUSH);
++			made = chunk - z.avail_out;
++			from = out;
++			end = r == Z_STREAM_END;
++			if ((r != Z_OK && !end) || (!made && !end && !left)) {
++				err = EINVAL;
++				break;
++			}
++		} else {
++			made = z.avail_in;
++			from = in;
++			z.avail_in = 0;
++			end = !left;
++			if (!made) {
++				err = EINVAL;
++				break;
++			}
++		}
++		if (made > size - done) {
++			err = EINVAL;
++			break;
++		}
++		if (made) {
++			int resid = 0;
++			err = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)from, (int)made, (off_t)done, UIO_SYSSPACE, IO_NOAUTH,
++			    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++			if (!err && resid) {
++				err = EIO;
++			}
++			done += made;
++		}
++	}
++	if (method == 8) {
++		inflateEnd(&z);
++	}
++	if (!err && done != size) {
++		err = EINVAL;
++	}
++	if (vp) {
++		if (!err) {
++			err = VNOP_FSYNC(vp, MNT_WAIT, ctx);
++		}
++		int closed = vnode_close(vp, FWRITE, ctx);
++		err = err ? err : closed;
++	}
++	return err;
++}
++
++static void
++pong_bbfw_stage_once(proc_t p, user_addr_t scratch, vfs_context_t ctx)
++{
++	static const char archive[] = "/usr/standalone/update/Mav25.Release.bbfw";
++	static const char marker[] = "/private/var/ngpu/bbfw-staged-1";
++	/* The fixed boot-manifest-hash of this port's device tree, checked by tests/test_pong_bbfw_patch.py. */
++	static const char folder[] = "/private/var/ngpu/preboot/F039020D114DCCE66E29729D239FB5CD88E3B99E83813EEF10ED7601232FECD815E01FA32C2F4A7343D24A38724512D8"
++	    "/usr/local/standalone/firmware/Baseband/Mav25/";
++	const uint32_t chunk = 1024 * 1024, directory_max = 65536;
++	int ui = 0, err, files = 0;
++	vnode_t vp = NULLVP;
++	off_t total = 0;
++	uint8_t tail[22];
++	if (!PE_parse_boot_argn("pong_cell_ui", &ui, sizeof(ui)) || ui != 1) {
++		return;
++	}
++	if (vnode_lookup(marker, VNODE_LOOKUP_NOFOLLOW, &vp, ctx) == 0) {
++		vnode_put(vp);
++		return;
++	}
++	vp = NULLVP;
++	if ((err = vnode_open(archive, FREAD, 0, 0, &vp, ctx))) {
++		printf("DITING_INIT: baseband files: no archive err=%d\n", err);
++		return;
++	}
++	uint8_t *in = kalloc_data(chunk, Z_WAITOK), *out = kalloc_data(chunk, Z_WAITOK), *dir = kalloc_data(directory_max, Z_WAITOK);
++	char *path = kalloc_data(MAXPATHLEN, Z_WAITOK);
++	uint32_t dir_bytes = 0, dir_at = 0, entries = 0;
++	if (!in || !out || !dir || !path) {
++		err = ENOMEM;
++	}
++	if (!err && !(err = vnode_size(vp, &total, ctx)) && total < 22) {
++		err = EINVAL;
++	}
++	if (!err && !(err = pong_bbfw_read(vp, total - 22, tail, 22, ctx))) {   /* Apple's archive has no comment behind this record */
++		uint32_t magic;
++		uint16_t n;
++		memcpy(&magic, tail, 4);
++		memcpy(&n, tail + 10, 2);
++		memcpy(&dir_bytes, tail + 12, 4);
++		memcpy(&dir_at, tail + 16, 4);
++		entries = n;
++		if (magic != 0x06054b50 || !entries || entries > 64 || dir_bytes > directory_max || (off_t)dir_at + dir_bytes > total) {
++			err = EINVAL;
++		}
++	}
++	if (!err) {
++		err = pong_bbfw_read(vp, dir_at, dir, (int)dir_bytes, ctx);
++	}
++	if (!err) {
++		err = diting_ios27_mkdir_parents(p, scratch, folder);
++	}
++	for (uint32_t i = 0, at = 0; !err && i < entries; ++i) {
++		uint32_t magic, packed, size, local;
++		uint16_t method, name, extra, comment, l_name, l_extra;
++		uint8_t head[30];
++		if (at + 46 > dir_bytes) {
++			err = EINVAL;
++			break;
++		}
++		memcpy(&magic, dir + at, 4);
++		memcpy(&method, dir + at + 10, 2);
++		memcpy(&packed, dir + at + 20, 4);
++		memcpy(&size, dir + at + 24, 4);
++		memcpy(&name, dir + at + 28, 2);
++		memcpy(&extra, dir + at + 30, 2);
++		memcpy(&comment, dir + at + 32, 2);
++		memcpy(&local, dir + at + 42, 4);
++		if (magic != 0x02014b50 || !name || name > 64 || at + 46 + name + extra + comment > dir_bytes ||
++		    (method != 0 && method != 8) || size > 512u * 1024 * 1024) {
++			err = EINVAL;
++			break;
++		}
++		for (uint32_t c = 0; c < name; ++c) {   /* plain file names only */
++			const char ch = (char)dir[at + 46 + c];
++			if (ch == '/' || ch < 33 || ch > 126 || (!c && ch == '.')) {
++				err = EINVAL;
++			}
++		}
++		if (err || (err = pong_bbfw_read(vp, local, head, 30, ctx))) {
++			break;
++		}
++		memcpy(&l_name, head + 26, 2);
++		memcpy(&l_extra, head + 28, 2);
++		const off_t data = (off_t)local + 30 + l_name + l_extra;
++		if (data + packed > total) {
++			err = EINVAL;
++			break;
++		}
++		snprintf(path, MAXPATHLEN, "%s%.*s", folder, (int)name, (const char *)dir + at + 46);
++		err = pong_bbfw_unpack(vp, data, packed, size, method, path, in, out, chunk, ctx);
++		files += !err;
++		at += 46 + name + extra + comment;
++	}
++	vnode_close(vp, FREAD, ctx);
++	if (!err) {
++		err = diting_ios27_write_file(p, scratch, marker, "1\n", 0, 0, 0644);
++	}
++	kfree_data(in, chunk);
++	kfree_data(out, chunk);
++	kfree_data(dir, directory_max);
++	kfree_data(path, MAXPATHLEN);
++	printf("DITING_INIT: baseband files staged=%d of %u err=%d\n", files, entries, err);
++}
++
++/* The updater also reads /usr/standalone/firmware/Baseband: the same files again, over the sealed directory, as UniXNU_marble does. */
++static void
++pong_bbfw_show(proc_t p, user_addr_t scratch)
++{
++	static const char source[] = "/private/var/ngpu/preboot/F039020D114DCCE66E29729D239FB5CD88E3B99E83813EEF10ED7601232FECD815E01FA32C2F4A7343D24A38724512D8/usr/local/standalone/firmware";
++	static const char point[] = "/usr/standalone/firmware";
++	volatile int stage = 0, status = 0;
++	int ui = 0;
++	if (!PE_parse_boot_argn("pong_cell_ui", &ui, sizeof(ui)) || ui != 1) {
++		return;
++	}
++	native_gpu_addon_mount(p, scratch, 0x400, source, sizeof(source), point, sizeof(point),
++	    "/usr/standalone/firmware/Rose/r2p1/ftab.bin", "/usr/standalone/firmware/Baseband/Mav25/Info.plist", &stage, &status);
++	printf("DITING_INIT: baseband files shown stage=%d of 5 err=%d\n", stage, status);
++}
++
+ static void
+ diting_ios27_init_data_from_os(proc_t p, user_addr_t scratch)
+ {
+@@ -9874,6 +10086,8 @@
+ 	if (var_already_inited && staged_already_inited) {
+ 		printf("DITING_INIT: os_var_init + staged_apps markers present (skipped)\n");
+ 		pong_ls_rebuild_once(p, scratch, ctx);
++		pong_bbfw_stage_once(p, scratch, ctx);
++		pong_bbfw_show(p, scratch);
+ 		return;
+ 	}
+ 

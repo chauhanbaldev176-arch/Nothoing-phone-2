@@ -1,0 +1,102 @@
+schema_version = 1
+
+# Machine-checked porting record for Nothing Phone (2) (pong / Qualcomm SM8475).
+# Validated by: python3 <UniXNU>/scripts/porting-record.py check --device .
+# Status vocabulary: planned, implemented, host-verified, device-verified, not-applicable.
+# Nothing in this file is device-verified: no pong image has been booted yet.
+# Delivery is RAM-only (`fastboot boot`); no record may cite a flash or a UFS write as evidence.
+
+[device]
+name = "pong"
+soc = "SM8475"
+os_profile = "ios-27.2.1-24B156"
+summary = "Nothing Phone (2) (pong / SM8475, 12 GiB) targeting UniXNU iOS 27.2.1 (24B156, arm64e, iPhone18,2 / V54AP), RAM-only: root on md0 sent over USB into the XNU window, volatile NativeRamBlock Data, no storage writes. Board package derived from UniXNU-diting; see PORTING-PONG.md."
+
+[[area]]
+id = "configuration"
+status = "implemented"
+components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+paths = ["board.toml", "feeds.toml", "unixnu.lock", "dts/**", "configs/pong_ios27_defconfig",
+         "configs/pong-ios27-inputs.toml", "configs/pong-memory-sm8475.json", "os-profiles/**",
+         "migration/**", "PORTING-PONG.md"]
+inputs = [
+  "pong live FDT (/sys/firmware/fdt), iomem, dmesg, firmware listing: work/phone-facts (2026-12-20, read-only adb).",
+  "UniXNU 519d80242a5028ee123447b01bc3b809baed565f; UniXNU-diting board package as the template.",
+]
+configuration = [
+  "dts/pong.dts: live memory banks (12 GiB, 6 banks), 41 static reserved-memory regions, NT37705 + RM692E5 panels, Goodix Berlin-D on SE4, TFA98xx on SE13, BT UART SE20, PCIe0 QCA6490 with the live PHY sequence.",
+  "configs/pong-memory-sm8475.json generated from fdt.dtb; validated by pong_memory.load_memory_map against the compiled DTB.",
+]
+procedure = [
+  "python3 scripts/build-pong-ios27.py --unixnu ../refs/UniXNU --out <dir> --stage prepare",
+]
+findings = [
+  "pong ADSP carve-out is 0x85700000/0x2800000 natively; 0x9fd00000 is video_region (no relocation needed).",
+  "pong ramoops is 0x85200000/0x400000; diting's 0xa7000000 is ordinary RAM on pong, so the XNU ramoops console was moved.",
+]
+completion = ["dtc compiles dts/pong.dts; ADT generation with the live DTB succeeds without a ufshc node."]
+limits = ["No pong UEFI (pongPkg) build exists; the boot template is unresolved."]
+next_action = ["Build pongPkg and run the empty-md0 window test from ram-boot-design.md risk 1."]
+evidence = [
+  { kind = "host", reference = "dts/pong.dts", command = "dtc -I dts -O dtb -i migration/format2/soc-seed/dts dts/pong.dts", result = "compiles; memory banks match configs/pong-memory-sm8475.json" },
+]
+
+[[area]]
+id = "display"
+status = "implemented"
+components = []
+paths = ["configs/pong-display-sm8475.json", "scripts/pong_panel_contract.py", "drivers/DitingPower/**", "drivers/DitingAdreno/**", "drivers/DitingLegacyDisplayProbe27.cpp"]
+inputs = ["NT37705 Visionox 1080x2412 DSC cmd 120/90/60 Hz, bl 10..4095, inverted dbv, 69x156 mm."]
+configuration = ["Panel selection ADT keeps the 24-byte ABI with pong's model words, so DitingPanelPlans resolves NT37705 and sends no diting DCS streams; its own mode bytes need the boot option pong_hz."]
+procedure = []
+findings = ["Driver geometry constants retargeted: 1080x2412, stride 4320, vtotal 2450."]
+completion = []
+limits = ["120 Hz switching on NT37705 has no plan; DitingDisplayPresentation pipe words are unverified."]
+next_action = ["Capture `display` / `display panel` USB diagnostics on first boot."]
+evidence = []
+
+[[area]]
+id = "touch"
+status = "implemented"
+components = []
+paths = ["drivers/PongTouch/**", "drivers/NativeHid27/**"]
+inputs = ["Goodix Berlin-D on QUP0 SE4 0x990000, reset gpio20, irq gpio21, AVDD ldoc3, IOVDD ldoc12."]
+configuration = ["PongTouch27.cpp replaces DitingTouch27.cpp in build-pong-ios27-drivers.py; HID bridge and buttons come from drivers/NativeHid27."]
+procedure = []
+findings = []
+completion = []
+limits = ["Host-tested protocol only (drivers/PongTouch/tests)."]
+next_action = []
+evidence = []
+
+[[area]]
+id = "power-wifi-gpu"
+status = "implemented"
+components = []
+paths = ["configs/pong-power-sm8475.json", "configs/pong-wifi-sm8475.json", "configs/pong-iogpu-24B156.json", "drivers/DitingPower/**", "drivers/DitingWifi/**", "drivers/DitingAdreno/**", "drivers/DitingMetal/**", "patches/mesa/**", "patches/metal2vulkan/**"]
+inputs = ["ADSP battmgr over pmic_glink; QCA6490 17cb:1103 on PCIe0; Adreno 730 v3 900 MHz with pong a730_sqe.fw, gmu_gen70000.bin, a730_zap.*."]
+configuration = ["Adreno firmware defaults to work/phone-facts/firmware/vendor/firmware (PONG_ADRENO_FIRMWARE overrides)."]
+procedure = []
+findings = ["pong ships a split adsp.mdt + b00..b25, not diting's adsp.mbn."]
+completion = []
+limits = ["ADSP and Wi-Fi firmware have no RAM delivery yet: the UFS PWF2 path is unusable under RAM-only, so battery and Wi-Fi need the PongStage firmware payload."]
+next_action = []
+evidence = []
+
+[[area]]
+id = "ram-boot"
+status = "planned"
+components = ["DarwinBoot"]
+paths = ["board.toml", "scripts/build-pong-ios27-bootimg.py", "drivers/NativeRamBlock/**", "drivers/NativeUfs/**", "patches/wifi/**", "tools/ram-image/**"]
+inputs = ["work/ram-boot-design.md"]
+configuration = [
+  "build-pong-ios27-bootimg.py: ufshc absent from the ADT unless --ufs-readonly-probe; refuses diting_ufs_readwrite=1; window from [payload.adt] owned_memory_size (7 GiB).",
+  "NativeUfs: writable forced false unless built with PONG_ALLOW_UFS_WRITES.",
+  "NativeRamBlock built with DITING_RAM_BLOCK_VOLATILE_ONLY=1 and patches/wifi/series.",
+]
+procedure = []
+findings = []
+completion = []
+limits = ["PongStage.efi, DarwinBoot resident-ramdisk support and the pong_ram_root XNU branch are not written."]
+next_action = []
+evidence = []

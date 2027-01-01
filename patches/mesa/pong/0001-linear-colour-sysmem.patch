@@ -1,0 +1,25 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -1453,6 +1453,22 @@
+       return true;
+    }
+ 
++   /* TU_LINEAR_SYSMEM=1: a pass that draws to a linear colour image (an imported IOSurface) loads and stores every tile without
++    * compression, which costs more than tile memory saves. From UniXNU-elden's turnip-linear-color-sysmem.patch (1.39 ms in tile
++    * memory against 0.92 ms on an Adreno 830). Ahead of the lazy rule below: the pass's transient images get memory then. */
++   static const bool linear_sysmem = getenv("TU_LINEAR_SYSMEM") != NULL;
++   for (unsigned s = 0; linear_sysmem && s < cmd->state.pass->subpass_count; s++) {
++      const struct tu_subpass *subpass = &cmd->state.pass->subpasses[s];
++      for (unsigned i = 0; i < subpass->color_count; i++) {
++         const uint32_t a = subpass->color_attachments[i].attachment;
++         const struct tu_image_view *iview = a != VK_ATTACHMENT_UNUSED ? cmd->state.attachments[a] : NULL;
++         if (iview && iview->image->layout[0].tile_mode == TILE6_LINEAR) {
++            cmd->state.rp.gmem_disable_reason = "Linear colour attachment";
++            return true;
++         }
++      }
++   }
++
+    /* An attachment in lazily allocated memory that has none yet (a transient attachment, Metal's memoryless texture) keeps none in
+     * GMEM rendering, where it lives in tile memory alone, while SYSMEM rendering makes its memory for good
+     * (tu_allocate_transient_attachments). The autotuner's choice, SYSMEM by default for passes of few draws, is a matter of bandwidth,

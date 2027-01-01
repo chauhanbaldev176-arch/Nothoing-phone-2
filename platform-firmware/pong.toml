@@ -1,0 +1,27 @@
+#
+# Boot Shim Configs
+#
+[boot_shim]
+requires_kernel_header = true
+
+#
+# UEFI FD Configs
+# Mu-Silicium's pong FD address (uefi-pong Resources/Configs/pong.toml); MemoryMapLib "UEFI FD".
+#
+[uefi_fd]
+base = 0xA7100000
+size = 0x300000
+
+#
+# Android Boot Image Kernel Configs
+#
+[boot_image_kernel]
+kernel_compression = "gzip"
+append_dtb         = true
+
+#
+# Android Boot Image Configs
+# pong's stock boot.img is header v4; ABL wants os_version/os_patch_level 0 for an unsigned boot.
+#
+[boot_image]
+header_version = 4

@@ -1,0 +1,75 @@
+DEVELOPMENT's own checks start switched off, as a retail iPhone's kernel has none: assertions, lock and interrupt watching, a record of every
+program look-up, zero-filling freed pages. NamiOS measured 980 -> 595 ns for an empty system call without them (tasks/archive/GPU-32.md).
+validation_disables= cannot do it: it changes instructions at boot and the source-built corecrypto then fails its integrity POST.
+
+--- a/osfmk/kern/assert.h
++++ b/osfmk/kern/assert.h
+@@ -130,7 +130,7 @@
+ 
+ #if MACH_ASSERT
+ # if XNU_KERNEL_PRIVATE
+-STATIC_IF_KEY_DECLARE_TRUE(mach_assert);
++STATIC_IF_KEY_DECLARE_FALSE(mach_assert);
+ #   define mach_assert_enabled()    improbable_static_if(mach_assert)
+ # else
+ #   define mach_assert_enabled()    1
+--- a/osfmk/kern/lock_rw.h
++++ b/osfmk/kern/lock_rw.h
+@@ -1104,7 +1104,7 @@
+ 	uint32_t                   rwld_locks_acquired;                    /* number of locks acquired */
+ } *rw_lock_debug_t;
+ 
+-STATIC_IF_KEY_DECLARE_TRUE(lck_rw_debug);
++STATIC_IF_KEY_DECLARE_FALSE(lck_rw_debug);
+ 
+ #define lck_rw_assert_enabled()         improbable_static_if(lck_rw_debug)
+ 
+--- a/osfmk/kern/sched_hygiene.h
++++ b/osfmk/kern/sched_hygiene.h
+@@ -52,10 +52,10 @@
+ 	SCHED_HYGIENE_MODE_PANIC = 2,
+ } sched_hygiene_mode_t;
+ 
+-STATIC_IF_KEY_DECLARE_TRUE(sched_debug_pmc);
+-STATIC_IF_KEY_DECLARE_TRUE(sched_debug_preemption_disable);
++STATIC_IF_KEY_DECLARE_FALSE(sched_debug_pmc);
++STATIC_IF_KEY_DECLARE_FALSE(sched_debug_preemption_disable);
+ /* implies sched_debug_preemption_disable */
+-STATIC_IF_KEY_DECLARE_TRUE(sched_debug_interrupt_disable);
++STATIC_IF_KEY_DECLARE_FALSE(sched_debug_interrupt_disable);
+ 
+ extern sched_hygiene_mode_t sched_preemption_disable_debug_mode;
+ 
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -2255,7 +2255,9 @@
+ 
+ #include <machine/machine_cpu.h>
+ 
+-TUNABLE(uint32_t, kern_feature_overrides, "validation_disables", 0);
++TUNABLE(uint32_t, kern_feature_overrides, "validation_disables",
++    KF_MACH_ASSERT_OVRD | KF_SCHED_HYGIENE_DEBUG_PMC_OVRD | KF_PREEMPTION_DISABLED_DEBUG_OVRD | KF_INTERRUPT_MASKED_DEBUG_OVRD |
++    KF_MADVISE_FREE_DEBUG_OVRD | KF_DISABLE_PROCREF_TRACKING_OVRD);
+ 
+ __startup_func
+ static void
+@@ -2275,14 +2277,14 @@
+ STARTUP(TUNABLES, STARTUP_RANK_LAST, kern_feature_override_init);
+ 
+ #if MACH_ASSERT
+-STATIC_IF_KEY_DEFINE_TRUE(mach_assert);
+-STATIC_IF_KEY_DEFINE_TRUE(lck_rw_debug);
++STATIC_IF_KEY_DEFINE_FALSE(mach_assert);
++STATIC_IF_KEY_DEFINE_FALSE(lck_rw_debug);
+ #endif
+ 
+ #if SCHED_HYGIENE_DEBUG
+-STATIC_IF_KEY_DEFINE_TRUE(sched_debug_pmc);
+-STATIC_IF_KEY_DEFINE_TRUE(sched_debug_preemption_disable);
+-STATIC_IF_KEY_DEFINE_TRUE(sched_debug_interrupt_disable);
++STATIC_IF_KEY_DEFINE_FALSE(sched_debug_pmc);
++STATIC_IF_KEY_DEFINE_FALSE(sched_debug_preemption_disable);
++STATIC_IF_KEY_DEFINE_FALSE(sched_debug_interrupt_disable);
+ #endif /* SCHED_HYGIENE_DEBUG */
+ 
+ __static_if_init_func

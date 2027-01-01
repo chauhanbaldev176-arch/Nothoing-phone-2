@@ -1,0 +1,46 @@
+--- a/bsd/kern/kdebug.c
++++ b/bsd/kern/kdebug.c
+@@ -22,6 +22,7 @@
+ 
+ #include <sys/errno.h>
+ #include <sys/kdebug_private.h>
++#include <sys/codesign.h>
+ #include <sys/proc_internal.h>
+ #include <sys/vm.h>
+ #include <sys/sysctl.h>
+@@ -1201,6 +1202,16 @@
+ 	return kdebug_trace64(p, &uap64, retval);
+ }
+ 
++/*
++ * pong: iOS's flashlight server has no camera to talk to here. In memory its brightness call becomes this harmless one (os-profiles,
++ * flashlight text_fixups), with the brightness as a float's bits; the LED driver sets the hook. Apple's own programs only.
++ */
++#define PONG_TORCH_CODE 0x504f0000u
++void (*pong_torch_hook)(int on) = NULL;
++/* The same for the mute button of a call: iOS's sound server gives the value here (os-profiles, call_mute), the call's sound code sets the hook. */
++#define PONG_MUTE_CODE 0x504e0000u
++void (*pong_mute_hook)(int on) = NULL;
++
+ // Support kdebug_trace(2).  64-bit arguments on K32 will get truncated
+ // to fit in the 32-bit record format.
+ //
+@@ -1208,9 +1219,17 @@
+ // enabled. This is to match the userspace wrapper behavior, which is optimizing
+ // for non-error case performance.
+ int
+-kdebug_trace64(__unused struct proc *p, struct kdebug_trace64_args *uap,
++kdebug_trace64(struct proc *p, struct kdebug_trace64_args *uap,
+     __unused int32_t *retval)
+ {
++	if (__improbable(uap->code == PONG_TORCH_CODE) && pong_torch_hook != NULL && csproc_get_platform_binary(p)) {
++		pong_torch_hook(((uint32_t)uap->arg1 & 0x7fffffffu) != 0);
++		return 0;
++	}
++	if (__improbable(uap->code == PONG_MUTE_CODE) && pong_mute_hook != NULL && csproc_get_platform_binary(p)) {
++		pong_mute_hook((uint32_t)uap->arg1 != 0);
++		return 0;
++	}
+ 	if (__probable(kdebug_enable == 0)) {
+ 		return 0;
+ 	}

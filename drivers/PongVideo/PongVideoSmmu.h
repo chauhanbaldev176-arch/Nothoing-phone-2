@@ -1,0 +1,26 @@
+/* The video driver has its own, newer ArmSmmu4K (UniXNU/ArmSmmu4K caa70b0, MIT) under its own names: the GPU keeps the one it was proven with. */
+#ifndef PONG_VIDEO_SMMU_H
+#define PONG_VIDEO_SMMU_H
+#define ArmSmmu4KAuditDeclaredContext IrisArmSmmu4KAuditDeclaredContext
+#define ArmSmmu4KAuditTables IrisArmSmmu4KAuditTables
+#define ArmSmmu4KBuild IrisArmSmmu4KBuild
+#define ArmSmmu4KBuildUpper IrisArmSmmu4KBuildUpper
+#define ArmSmmu4KDisableOwnedContext IrisArmSmmu4KDisableOwnedContext
+#define ArmSmmu4KEncodeContext IrisArmSmmu4KEncodeContext
+#define ArmSmmu4KInvalidateAllOwnedContext IrisArmSmmu4KInvalidateAllOwnedContext
+#define ArmSmmu4KLiveAudit IrisArmSmmu4KLiveAudit
+#define ArmSmmu4KLiveAuditContext IrisArmSmmu4KLiveAuditContext
+#define ArmSmmu4KLiveMapContextBatchExclusive IrisArmSmmu4KLiveMapContextBatchExclusive
+#define ArmSmmu4KLivePrepare IrisArmSmmu4KLivePrepare
+#define ArmSmmu4KLiveUpdate IrisArmSmmu4KLiveUpdate
+#define ArmSmmu4KLiveUpdateContext IrisArmSmmu4KLiveUpdateContext
+#define ArmSmmu4KLiveUpdateContextBatch IrisArmSmmu4KLiveUpdateContextBatch
+#define ArmSmmu4KObserveAuditedContext IrisArmSmmu4KObserveAuditedContext
+#define ArmSmmu4KObserveOwnedContext IrisArmSmmu4KObserveOwnedContext
+#define ArmSmmu4KProgramDisabledContext IrisArmSmmu4KProgramDisabledContext
+#define ArmSmmu4KSyncContextTlb IrisArmSmmu4KSyncContextTlb
+#define ArmSmmu4KSyncContextTlbPages IrisArmSmmu4KSyncContextTlbPages
+#define ArmSmmu4KSynchronizeOwnedContext IrisArmSmmu4KSynchronizeOwnedContext
+#define ArmSmmu4KValidateContextReadback IrisArmSmmu4KValidateContextReadback
+#define ArmSmmu4KWriteContextTtbr0 IrisArmSmmu4KWriteContextTtbr0
+#endif

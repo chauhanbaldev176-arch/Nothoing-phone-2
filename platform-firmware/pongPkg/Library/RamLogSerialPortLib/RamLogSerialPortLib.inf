@@ -1,0 +1,17 @@
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = RamLogSerialPortLib
+  FILE_GUID      = 7C5B1E0A-52D4-4B0E-9C3A-0D1E85400000
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = SerialPortLib
+
+[Sources]
+  RamLogSerialPortLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  CacheMaintenanceLib

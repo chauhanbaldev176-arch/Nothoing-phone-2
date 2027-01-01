@@ -1,0 +1,123 @@
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3022,12 +3022,12 @@
+    }
+ 
+    tu_bo_suballocator_init(&device->event_suballoc, device,
+-      getpagesize(), TU_BO_ALLOC_INTERNAL_RESOURCE,
++      (uint32_t)os_page_size, TU_BO_ALLOC_INTERNAL_RESOURCE,
+       "event_suballoc");
+ 
+    tu_bo_suballocator_init(
+       &device->vis_stream_suballocator, device,
+-      getpagesize(),
++      (uint32_t)os_page_size,
+       (enum tu_bo_alloc_flags)(TU_BO_ALLOC_INTERNAL_RESOURCE |
+                                TU_BO_ALLOC_ALLOW_DUMP),
+       "vis_stream_suballoc");
+--- a/src/freedreno/vulkan/tu_knl_darwin.cc
++++ b/src/freedreno/vulkan/tu_knl_darwin.cc
+@@ -27,6 +27,8 @@
+ #include "util/u_vector.h"
+ #include "vk_util.h"
+ 
++#include <sys/sysctl.h>
++
+ #include "tu_cmd_buffer.h"
+ #include "tu_cs.h"
+ #include "tu_device.h"
+@@ -543,6 +545,21 @@
+    va->used -= size;
+ }
+ 
++/* Why this process got no GPU memory, to the kernel log: 8 lines at most. */
++static void
++darwin_say_refused(const char *step, uint64_t size, uint32_t error)
++{
++   static int said;
++   if (p_atomic_inc_return(&said) > 8)
++      return;
++   char line[160];
++   int mib[CTL_MAXNAME];
++   size_t count = CTL_MAXNAME;
++   snprintf(line, sizeof(line), "Turnip: %s refused, %llu KB, error 0x%x\n", step, (unsigned long long)(size >> 10), error);
++   if (!sysctlnametomib("kern.diting_diagnostic", mib, &count))
++      (void)sysctl(mib, (u_int)count, NULL, NULL, line, strlen(line));
++}
++
+ static VkResult
+ darwin_allocate_iova(struct tu_device *dev, uint64_t size, uint64_t client_iova,
+                      enum tu_bo_alloc_flags flags, uint64_t *iova)
+@@ -570,6 +587,8 @@
+       *iova = darwin_va_alloc(va, size, os_page_size, false);
+    }
+    mtx_unlock(&dev->vma_mutex);
++   if (!*iova)
++      darwin_say_refused("address range", size, 0);
+    return *iova ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ }
+ 
+@@ -829,6 +848,7 @@
+    if (cleanup == KERN_SUCCESS) {
+       if (own_iova)   /* a lazy BO's range is its sparse VMA's, which frees it */
+          darwin_free_iova(dev, iova, size);
++      darwin_say_refused("BoMap", size, map_error);
+       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoMap failed: 0x%x", map_error);
+    }
+    /* A failed map may have modified tables. Unknown cleanup never authorizes
+@@ -915,6 +935,7 @@
+             if (any)
+                continue;
+          }
++         darwin_say_refused("BoAlloc", alloc_size, kr);
+          return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoAlloc failed: 0x%x", kr);
+       }
+ 
+@@ -1706,7 +1727,9 @@
+    device->sync_types[1] = &device->timeline_type.sync;
+    device->sync_types[2] = NULL;
+ 
+-   device->heap.size = MIN2(tu_get_system_heap_size(device), info->va_size);
++   /* 0: WebKit's sandbox refuses to say how much memory there is. Every allocation would then be "out of heap memory". */
++   const uint64_t system_heap = tu_get_system_heap_size(device);
++   device->heap.size = system_heap ? MIN2(system_heap, info->va_size) : info->va_size;
+    device->heap.used = 0u;
+    device->heap.flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+ 
+--- a/src/util/os_misc.c
++++ b/src/util/os_misc.c
+@@ -26,6 +26,10 @@
+  **************************************************************************/
+ 
+ 
++#if defined(__APPLE__)
++#include <mach/mach_init.h>
++#include <mach/vm_page_size.h>
++#endif
+ #include "hash_table.h"
+ #include "macros.h"
+ #include "os_misc.h"
+@@ -358,7 +362,11 @@
+ {
+ #if HAVE_SYSCONF
+    const long phys_pages = sysconf(_SC_PHYS_PAGES);
++   #if defined(__APPLE__)
++   const long page_size = (long)vm_page_size;   /* a mapped value: WebKit's sandbox refuses the sysctl behind sysconf() */
++#else
+    const long page_size = sysconf(_SC_PAGESIZE);
++#endif
+ 
+    if (phys_pages <= 0 || page_size <= 0)
+       return false;
+@@ -485,7 +493,11 @@
+ os_get_page_size(uint64_t *size)
+ {
+ #if HAVE_SYSCONF
++   #if defined(__APPLE__)
++   const long page_size = (long)vm_page_size;   /* a mapped value: WebKit's sandbox refuses the sysctl behind sysconf() */
++#else
+    const long page_size = sysconf(_SC_PAGESIZE);
++#endif
+ 
+    if (page_size <= 0)
+       return false;

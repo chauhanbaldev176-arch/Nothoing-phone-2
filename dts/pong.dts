@@ -1,0 +1,774 @@
+/dts-v1/;
+/include/ "sm8475.dtsi"
+/*
+ * Nothing Phone (2) "pong" (SM8475 / cape), board tree for the UniXNU iOS 27.2.1 (24B156) port.
+ * Every value below comes from the phone's own live FDT (/sys/firmware/fdt, captured read-only
+ * over adb on 2026-12-20; work/phone-facts/fdt.dts) unless a comment says otherwise. Layout and
+ * node style follow UniXNU-diting dts/diting.dts. Driver-facing property names keep the shared
+ * "diting," prefix: the SM8475 drivers (DitingPower, NativeUfs, ...) read them under that name.
+ */
+/ {
+    model = "Nothing Phone (2)";
+    compatible = "nothing,phone2", "nothing,pong", "qcom,cape";
+    qcom,msm-id = <0x212 0x10000 0x213 0x10000 0x21c 0x10000>;
+    qcom,board-id = <0x1000b 0x00>;
+    interrupt-parent = <&gic>;
+
+    /* 12 GiB unit: the six banks of the live /memory node, in address order. Their sum excludes
+       the TZ hole 0xEA000000-0xF13FFFFF; nominal capacity (0x300000000) is in board.toml. */
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0x0 0x80000000 0x0 0x6a000000>,
+              <0x0 0xf1400000 0x0 0x0ec00000>,
+              <0x8 0x00000000 0x0 0x39900000>,
+              <0x8 0x39f00000 0x0 0x01e00000>,
+              <0x8 0x40000000 0x0 0xc0000000>,
+              <0x9 0x00000000 0x1 0x80000000>;
+    };
+    /* Every static (reg) child of the live /reserved-memory, generated from fdt.dtb; dynamic
+       (alloc-ranges only) Linux pools are omitted. Note adsp_region is 0x85700000/0x2800000 and
+       0x9fd00000 is video_region on pong (diting/mayfly have ADSP at 0x9fd00000/0x3100000).
+       ramoops is pong's own 0x85200000/0x400000 (diting used 0xa7000000, which is RAM here). */
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        hyp_region@80000000 { reg = <0x0 0x80000000 0x0 0x600000>; no-map; };
+        xbl_dt_log@80600000 { reg = <0x0 0x80600000 0x0 0x40000>; no-map; };
+        xbl_ramdump_region@80640000 { reg = <0x0 0x80640000 0x0 0x1c0000>; no-map; };
+        aop_image_region@80800000 { reg = <0x0 0x80800000 0x0 0x60000>; no-map; };
+        aop_cmd_db_region@80860000 { reg = <0x0 0x80860000 0x0 0x20000>; no-map; };
+        aop_config_region@80880000 { reg = <0x0 0x80880000 0x0 0x20000>; no-map; };
+        tme_crash_dump_region@808a0000 { reg = <0x0 0x808a0000 0x0 0x40000>; no-map; };
+        tme_log_region@808e0000 { reg = <0x0 0x808e0000 0x0 0x4000>; no-map; };
+        uefi_log_region@808e4000 { reg = <0x0 0x808e4000 0x0 0x10000>; no-map; };
+        smem_region@80900000 { reg = <0x0 0x80900000 0x0 0x200000>; no-map; };
+        cpucp_fw_region@80b00000 { reg = <0x0 0x80b00000 0x0 0x100000>; no-map; };
+        cdsp_secure_heap_region@80c00000 { reg = <0x0 0x80c00000 0x0 0x4600000>; no-map; };
+        ramoops@85200000 { reg = <0x0 0x85200000 0x0 0x400000>; no-map; };
+        adsp_region@85700000 { reg = <0x0 0x85700000 0x0 0x2800000>; no-map; };
+        slpi_region@88000000 { reg = <0x0 0x88000000 0x0 0x1900000>; no-map; };
+        cdsp_region@89900000 { reg = <0x0 0x89900000 0x0 0x2000000>; no-map; };
+        ipa_fw_region@8b900000 { reg = <0x0 0x8b900000 0x0 0x10000>; no-map; };
+        ipa_gsi_region@8b910000 { reg = <0x0 0x8b910000 0x0 0xa000>; no-map; };
+        gpu_micro_code_region@8b91a000 { reg = <0x0 0x8b91a000 0x0 0x2000>; no-map; };
+        spss_region_region@8ba00000 { reg = <0x0 0x8ba00000 0x0 0x180000>; no-map; };
+        spu_tz_shared_mem@8bb80000 { reg = <0x0 0x8bb80000 0x0 0x60000>; no-map; };
+        spu_modem_shared_mem@8bbe0000 { reg = <0x0 0x8bbe0000 0x0 0x20000>; no-map; };
+        mpss_region@8bc00000 { reg = <0x0 0x8bc00000 0x0 0x13200000>; no-map; };
+        cvp_region@9ee00000 { reg = <0x0 0x9ee00000 0x0 0x700000>; no-map; };
+        camera_region@9f500000 { reg = <0x0 0x9f500000 0x0 0x800000>; no-map; };
+        video_region@9fd00000 { reg = <0x0 0x9fd00000 0x0 0x700000>; no-map; };
+        xbl_sc_region@a6e00000 { reg = <0x0 0xa6e00000 0x0 0x40000>; no-map; };
+        global_sync_region@a6f00000 { reg = <0x0 0xa6f00000 0x0 0x100000>; no-map; };
+        bootloader_log_region@a7605000 { reg = <0x0 0xa7605000 0x0 0x8000>; no-map; };
+        splash_region: splash_region@b8000000 { reg = <0x0 0xb8000000 0x0 0x2b00000>; no-map; };
+        oem_vm_region@bb000000 { reg = <0x0 0xbb000000 0x0 0x5000000>; no-map; };
+        qheebsp_reserved_region@e0000000 { reg = <0x0 0xe0000000 0x0 0x600000>; no-map; };
+        cpusys_vm_region@e0600000 { reg = <0x0 0xe0600000 0x0 0x400000>; no-map; };
+        hyp_reserved_region@e0a00000 { reg = <0x0 0xe0a00000 0x0 0x100000>; no-map; };
+        trust_ui_vm_region@e0b00000 { reg = <0x0 0xe0b00000 0x0 0x4af3000>; no-map; };
+        trust_ui_vm_qrtr@e55f3000 { reg = <0x0 0xe55f3000 0x0 0x9000>; no-map; };
+        trust_ui_vm_vblk0_ring@e55fc000 { reg = <0x0 0xe55fc000 0x0 0x4000>; no-map; };
+        trust_ui_vm_swiotlb@e5600000 { reg = <0x0 0xe5600000 0x0 0x100000>; no-map; };
+        tz_stat_region@e8800000 { reg = <0x0 0xe8800000 0x0 0x100000>; no-map; };
+        tags_region@e8900000 { reg = <0x0 0xe8900000 0x0 0x1200000>; no-map; };
+        qtee_region@e9b00000 { reg = <0x0 0xe9b00000 0x0 0x500000>; no-map; };
+    };
+};
+
+/* Same TLMM interrupt-controller configuration as the live tree. */
+&tlmm {
+    interrupt-controller;
+    #interrupt-cells = <2>;
+    interrupt-parent = <&gic>;
+    interrupts = <0 0xd0 4>;
+};
+
+/* Board nodes from the live tree (vendor_boot cape dtb + dtbo "Nothing Phone (2)"). SoC
+   containers (GENI SE, MDSS, pmic_glink) are placeholders: only the board children are kept. */
+&apss {
+    /* APSS RSC (DRV2) providers for the touch rails, from the live tree. */
+    rsc@17a00000 {
+        compatible = "qcom,rpmh-rsc";
+        reg = <0 0x17a00000 0 0x10000>, <0 0x17a10000 0 0x10000>,
+              <0 0x17a20000 0 0x10000>;
+        reg-names = "drv0", "drv1", "drv2";
+        qcom,drv-id = <2>;
+        qcom,tcs-offset = <0xd00>;
+        qcom,tcs-config = <2 3 0 2 1 2 3 0 4 1>;
+        rpmh-regulator-ldoc3 {
+            compatible = "qcom,rpmh-vrm-regulator";
+            qcom,resource-name = "ldoc3";
+            qcom,regulator-type = "pmic5-ldo";
+            qcom,supported-modes = <2 4>;
+            qcom,mode-threshold-currents = <0 10000>;
+            touch_avdd: regulator-pm8350c-l3 {
+                regulator-name = "pm8350c_l3";
+                qcom,set = <3>;
+                regulator-min-microvolt = <2700000>;
+                regulator-max-microvolt = <3544000>;
+                qcom,init-voltage = <2700000>;
+                qcom,init-mode = <4>;
+            };
+        };
+        rpmh-regulator-ldoc12 {
+            compatible = "qcom,rpmh-vrm-regulator";
+            qcom,resource-name = "ldoc12";
+            qcom,regulator-type = "pmic5-ldo";
+            qcom,supported-modes = <2 4>;
+            qcom,mode-threshold-currents = <0 10000>;
+            touch_iovdd: regulator-pm8350c-l12 {
+                regulator-name = "pm8350c_l12";
+                qcom,set = <3>;
+                regulator-min-microvolt = <1800000>;
+                regulator-max-microvolt = <1980000>;
+                qcom,init-voltage = <1800000>;
+                qcom,init-mode = <4>;
+            };
+        };
+    };
+
+    /* QUP0 SE4: Goodix Berlin-D (GT9916-class) touch, gtx8_spi in Android. Replaces diting's
+       ST61Y/GT9916S "xiaomi_touch" node. AVDD is LDO C3 (diting used GPIO71), IOVDD LDO C12. */
+    spi@990000 {
+        compatible = "qcom,spi-geni";
+        reg = <0x0 0x990000 0x0 0x4000>;
+        reg-names = "se_phys";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        interrupts = <0 0x25d 4>;
+        spi-max-frequency = <50000000>;
+        touchscreen@0 {
+            compatible = "goodix,brl-d";
+            reg = <0x00>;
+            spi-max-frequency = <20000000>;
+            goodix,avdd-name = "avdd";
+            avdd-supply = <&touch_avdd>;
+            goodix,iovdd-name = "iovdd";
+            iovdd-supply = <&touch_iovdd>;
+            goodix,reset-gpio = <&tlmm 20 0x00>;
+            goodix,irq-gpio = <&tlmm 21 0x2008>;
+            goodix,irq-flags = <0x02>;
+            goodix,panel-max-x = <1080>;
+            goodix,panel-max-y = <2412>;
+            goodix,panel-max-w = <0xff>;
+            goodix,sleep-enable;
+            goodix,firmware-name = "goodix_firmware.bin";
+            goodix,config-name = "goodix_cfg_group.bin";
+            interrupt-parent = <&tlmm>;
+            interrupts = <21 8>;
+            status = "okay";
+        };
+    };
+
+    /* QUP SE13 I2C: two NXP TFA98xx speaker amps (diting: AW88261 on SE15). */
+    i2c@a94000 {
+        compatible = "qcom,i2c-geni";
+        reg = <0x0 0xa94000 0x0 0x4000>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+        interrupts = <0 0x166 4>;
+        tfa98xx@34 { compatible = "tfa,tfa98xx"; reg = <0x34>; reset-gpio = <&tlmm 1 0>; };
+        tfa98xx@35 { compatible = "tfa,tfa98xx"; reg = <0x35>; reset-gpio = <&tlmm 89 0>; };
+    };
+
+    /* QUP SE20 high-speed UART to the QCA6490 Bluetooth core (drivers/PongBluetooth, boot-arg pong_bt). */
+    qcom,qup_uart@894000 {
+        compatible = "qcom,msm-geni-serial-hs";
+        reg = <0x0 0x894000 0x0 0x4000>;
+        reg-names = "se_phys";
+        interrupts = <0 0x24b 4>;
+        status = "okay";
+    };
+    bt_qca6490 {
+        compatible = "qcom,qca6490";
+        qcom,bt-reset-gpio = <&tlmm 81 0>;
+        qcom,bt-sw-ctrl-gpio = <&tlmm 82 0>;
+        /* firmware: /vendor/bt_firmware/image/hpbtfw20.tlv, hpbtfw21.tlv, hpnv20.* */
+    };
+
+    /* DSI0 panels. The live bootargs select nt37705 (msm_drm.panel_id=110000); rm692e5 is the
+       alternate Visionox panel some units ship with and is kept, verbatim, for that case. */
+    qcom,mdss_mdp@ae00000 {
+        compatible = "qcom,sde-kms";
+        reg = <0x0 0xae00000 0x0 0x84000>,
+              <0x0 0xaeb0000 0x0 0x2008>,
+              <0x0 0xaeac000 0x0 0x800>;
+        reg-names = "mdp_phys", "vbif_phys", "regdma_phys";
+        qcom,mdss_dsi_nt37705_visionox_amoled_120hz_cmd {
+            qcom,mdss-dsi-panel-name = "nt37705 amoled fhd+ 120hz cmd mode dsi visionox panel";
+            qcom,mdss-dsi-panel-type = "dsi_cmd_mode";
+            qcom,mdss-dsi-panel-physical-type = "oled";
+            qcom,mdss-dsi-virtual-channel-id = <0x00>;
+            qcom,mdss-dsi-stream = <0x00>;
+            qcom,mdss-dsi-bpp = <0x1e>;
+            qcom,mdss-dsi-color-order = "rgb_swap_rgb";
+            qcom,mdss-dsi-underflow-color = <0xff>;
+            qcom,mdss-dsi-border-color = <0x00>;
+            qcom,dsi-ctrl-num = <0x00>;
+            qcom,dsi-phy-num = <0x00>;
+            qcom,mdss-dsi-traffic-mode = "non_burst_sync_event";
+            qcom,mdss-dsi-lane-map = "lane_map_0123";
+            qcom,mdss-dsi-bllp-eof-power-mode;
+            qcom,mdss-dsi-bllp-power-mode;
+            qcom,mdss-dsi-lane-0-state;
+            qcom,mdss-dsi-lane-1-state;
+            qcom,mdss-dsi-lane-2-state;
+            qcom,mdss-dsi-lane-3-state;
+            qcom,mdss-dsi-dma-trigger = "trigger_sw";
+            qcom,mdss-dsi-mdp-trigger = "none";
+            qcom,mdss-dsi-lp11-init;
+            qcom,mdss-dsi-reset-sequence = <0x01 0x0a 0x00 0x01 0x01 0x14>;
+            qcom,mdss-pan-physical-width-dimension = <0x45>;
+            qcom,mdss-pan-physical-height-dimension = <0x9c>;
+            qcom,mdss-dsi-tx-eot-append;
+            qcom,mdss-dsi-rx-eot-ignore;
+            qcom,mdss-dsi-panel-hdr-enabled;
+            qcom,mdss-dsi-panel-hdr-color-primaries = <0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+            qcom,mdss-dsi-panel-peak-brightness = <0x401640>;
+            qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
+            qcom,mdss-dsi-te-pin-select = <0x01>;
+            qcom,mdss-dsi-wr-mem-start = <0x2c>;
+            qcom,mdss-dsi-wr-mem-continue = <0x3c>;
+            qcom,mdss-dsi-te-dcs-command = <0x01>;
+            qcom,mdss-dsi-te-check-enable;
+            qcom,mdss-dsi-te-using-te-pin;
+            qcom,fod-dim-lut = <0x00 0xff 0x0a 0xf0 0x91 0xed 0x13b 0xe9 0x200 0xe1 0x300 0xd4 0x400 0xc5 0x500 0xb9 0x600 0xab 0x700 0xa0 0x800 0x92 0x900 0x86 0xa00 0x79 0xb00 0x6c 0xc00 0x5e 0xcdd 0x52 0xdbb 0x46 0xeca 0x21 0xf70 0x0e 0xff0 0x00>;
+            qcom,qsync-enable;
+            qcom,mdss-dsi-qsync-min-refresh-rate = <0x01>;
+            qcom,esd-check-enabled;
+            qcom,mdss-dsi-panel-status-check-mode = "reg_read";
+            qcom,mdss-dsi-panel-status-command = <0x6010001 0x10a>;
+            qcom,mdss-dsi-panel-status-command-state = "dsi_lp_mode";
+            qcom,mdss-dsi-panel-status-value = <0x9c>;
+            qcom,mdss-dsi-panel-status-read-length = <0x01>;
+            set-frame-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x02 0x2F 0x30";
+            disable-skip-frame-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x02 0x2F 0x00";
+            get-reg2f-value-command = "0x01 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0x2F";
+            get-reg6d-value-command = "0x02 0x06 0x01 0x00 0x01 0x00 0x00 0x01 0x6D";
+            switch-te-not-follow-source-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x02 0x5A 0x00";
+            switch-te-follow-source-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x02 0x5A 0x01";
+            switch-30hz-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x02 0x01";
+            switch-10hz-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x04 0x01";
+            switch-1hz-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x05 0x01";
+            switch-60hz-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x00 0x01";
+            switch-60hz-no-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x00 0x00";
+            switch-30hz-no-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x06 0x00";
+            switch-24hz-no-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x03 0x00";
+            switch-10hz-no-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x07 0x00";
+            switch-1hz-no-dimming-command = "0x39 0x01 0x00 0x01 0x00 0x00 0x03 0x6D 0x05 0x00";
+            qcom,dsi-select-clocks = "pll_byte_clk0", "pll_dsi_clk0";
+            qcom,dynamic-mode-switch-enabled;
+            qcom,dynamic-mode-switch-type = "dynamic-resolution-switch-immediate";
+            qcom,dsi-dyn-clk-enable;
+            qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+            qcom,mdss-dsi-bl-min-level = <0x0a>;
+            qcom,mdss-dsi-bl-max-level = <0xfff>;
+            qcom,mdss-dsi-bl-hbm-level = <0xff0>;
+            qcom,mdss-brightness-max-level = <0xfff>;
+            qcom,mdss-brightness-default-level = <0x666>;
+            qcom,mdss-dsi-bl-inverted-dbv;
+            qcom,platform-reset-gpio = <&tlmm 0x00 0x00>;
+
+            qcom,mdss-dsi-display-timings {
+
+                timing@0 {
+                    cell-index = <0x00>;
+                    qcom,mdss-dsi-panel-width = <0x438>;
+                    qcom,mdss-dsi-panel-height = <0x96c>;
+                    qcom,mdss-dsi-h-front-porch = <0x64>;
+                    qcom,mdss-dsi-h-back-porch = <0x5c>;
+                    qcom,mdss-dsi-h-pulse-width = <0x08>;
+                    qcom,mdss-dsi-h-sync-skew = <0x00>;
+                    qcom,mdss-dsi-v-back-porch = <0x16>;
+                    qcom,mdss-dsi-v-front-porch = <0x0e>;
+                    qcom,mdss-dsi-v-pulse-width = <0x02>;
+                    qcom,mdss-dsi-panel-framerate = <0x78>;
+                    qcom,mdss-dsi-panel-clockrate = <0x35772240>;
+                    qcom,mdss-dsi-timing-switch-command = [15 01 00 00 00 00 02 2f 00 15 01 00 00 00 00 02 5a 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f c5 39 01 00 00 00 00 02 ba 10];
+                    qcom,mdss-dsi-on-command = [39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 03 b5 80 00 39 01 00 00 00 00 06 f0 55 aa 52 08 07 39 01 00 00 00 00 04 c0 87 01 08 15 01 00 00 00 00 02 6f 03 39 01 00 00 00 00 0f c0 00 00 00 55 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c1 30 0f 36 64 3b 19 8e 9c 3f c6 26 08 3f c3 fa 9c 00 0f 3d 5e 64 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c1 21 00 00 7b 00 00 82 33 f0 7e 85 3e 76 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c1 22 19 1f 00 21 2d 00 00 00 21 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c2 36 00 36 64 3b 19 71 64 00 05 95 e0 3f 8d 7f 90 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c2 21 34 bc 37 00 00 82 33 30 82 85 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c2 22 19 1f 00 4e 5a 00 00 00 21 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c3 2a 0f 36 64 3b 19 8e 9c 00 3f 2a a8 00 36 7b 0c 7f d5 18 25 84 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c3 60 34 bc 37 89 e9 6b 33 0f 82 7b c1 8a 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c3 00 00 00 00 00 00 00 00 00 60 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c4 2c 00 36 64 3b 19 71 64 3f 8c 91 40 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c4 60 00 00 7b 89 e9 6b 33 c0 7e 7b 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c4 00 00 00 00 00 00 00 00 00 60 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c5 21 00 03 49 03 49 00 00 3f ff 41 76 3f ff 41 76 00 00 0a ca d1 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c5 08 12 fe 1b 00 20 3d 33 f0 e3 e3 03 49 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c5 00 00 00 00 00 00 00 00 00 08 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c6 27 00 03 49 03 49 00 00 00 00 00 00 3f ff 41 76 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c6 08 22 1c 39 00 20 3d 33 30 1d e3 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c6 00 00 00 00 00 00 00 00 00 08 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c7 2b 00 03 49 03 49 00 00 00 00 00 00 00 00 00 00 7f ff f5 35 2f 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c7 14 22 1c 39 00 3e 5b 33 0f 1d 1d fc b7 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c7 00 00 00 00 00 00 00 00 00 14 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c8 2d 00 03 49 03 49 00 00 3f ff 41 76 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c8 14 12 fe 1b 00 3e 5b 33 c0 e3 1d 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c8 00 00 00 00 00 00 00 00 00 14 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f 1b 39 01 00 00 00 00 02 ba 18 39 01 00 00 00 00 02 6f 1c 39 01 00 00 00 00 11 ba 01 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 2c 39 01 00 00 00 00 11 ba 00 01 01 01 00 01 01 01 00 01 01 01 00 00 00 00 39 01 00 00 00 00 02 6f 3c 39 01 00 00 00 00 11 ba 00 01 01 00 00 03 03 00 00 03 03 00 00 00 00 00 39 01 00 00 00 00 02 6f 4c 39 01 00 00 00 00 11 ba 00 01 00 00 00 0b 00 00 00 0b 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 5c 39 01 00 00 00 00 11 ba 01 01 01 01 01 01 01 01 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 6c 39 01 00 00 00 00 11 ba 01 02 00 04 0b 77 03 0b 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 7c 39 01 00 00 00 00 11 ba 01 02 00 04 0b 77 03 0b 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 8c 39 01 00 00 00 00 11 ba 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 9c 39 01 00 00 00 00 09 ba 11 11 70 13 70 03 70 00 39 01 00 00 00 00 02 6f a4 39 01 00 00 00 00 05 ba 00 f6 00 00 39 01 00 00 00 00 02 6f a8 39 01 00 00 00 00 09 ba 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f b0 39 01 00 00 00 00 09 ba 00 00 00 00 00 00 00 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f 08 39 01 00 00 00 00 05 bb 01 00 00 00 39 01 00 00 00 00 02 6f 0c 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 10 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 14 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 18 39 01 00 00 00 00 05 bb 01 1d 1d 00 39 01 00 00 00 00 02 6f 1c 39 01 00 00 00 00 03 bb 01 00 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 02 6f 05 39 01 00 00 00 00 05 c5 15 15 15 dd 39 01 00 00 00 00 06 f0 55 aa 52 08 03 39 01 00 00 00 00 05 c3 02 32 22 22 39 01 00 00 00 00 02 6f 06 39 01 00 00 00 00 05 c3 02 32 22 22 39 01 00 00 00 00 02 6f 0c 39 01 00 00 00 00 02 c3 00 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 2a c3 dd 06 22 0e f4 00 06 20 0e ff 00 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 1a 39 01 00 00 00 00 02 f4 55 39 01 00 00 00 00 02 6f 1d 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 23 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 19 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 28 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 2c 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 05 ff aa 55 a5 81 39 01 00 00 00 00 02 6f 05 39 01 00 00 00 00 02 fe 34 39 01 00 00 00 00 02 6f 02 39 01 00 00 00 00 02 f9 04 39 01 00 00 00 00 02 6f 24 39 01 00 00 00 00 15 fb 00 03 04 55 77 77 77 99 9b 10 00 1e 48 9a bb bc de f0 11 30 39 01 00 00 00 00 02 6f 19 39 01 00 00 00 00 02 fb 30 39 01 00 00 00 00 02 6f 1e 39 01 00 00 00 00 02 fb 0f 39 01 00 00 00 00 02 6f 0d 39 01 00 00 00 00 02 fb 80 39 01 00 00 00 00 02 6f 0a 39 01 00 00 00 00 02 fd 08 39 01 00 00 00 00 05 ff aa 55 a5 83 39 01 00 00 00 00 02 6f 12 39 01 00 00 00 00 02 fe 41 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 31 39 01 00 00 00 00 03 f8 00 fd 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 03 f8 01 4f 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 02 6f 03 39 01 00 00 00 00 02 c7 07 39 01 00 00 00 00 02 17 10 39 01 00 00 00 00 05 2a 00 00 04 37 39 01 00 00 00 00 05 2b 00 00 09 6b 39 01 00 00 00 00 02 26 00 39 01 00 00 00 00 02 2f 00 39 01 00 00 00 00 02 35 00 39 01 00 00 00 00 03 51 0d bb 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 39 01 00 00 00 00 02 53 20 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f c5 39 01 00 00 00 00 02 ba 10 39 01 00 00 00 00 02 6d 00 39 01 00 00 00 00 03 90 03 03 39 01 00 00 00 00 13 91 ab 28 00 0c c2 00 02 0e 01 1f 00 07 08 bb 08 7a 10 f0 05 01 00 00 64 00 01 11 05 01 00 00 00 00 01 29 39 01 00 00 00 00 06 f0 55 aa 52 08 08 39 01 00 00 00 00 02 e0 01];
+                    qcom,mdss-dsi-off-command = [05 01 00 00 01 00 02 28 00 05 01 00 00 64 00 02 10 00];
+                    qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-off-command-state = "dsi_hs_mode";
+                    qcom,mdss-dsi-aod-command-5nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 01 55];
+                    qcom,mdss-dsi-aod-command-5nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-aod-command-30nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 08 00];
+                    qcom,mdss-dsi-aod-command-30nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-aod-command-60nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff];
+                    qcom,mdss-dsi-aod-command-60nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-5nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 01 55 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-5nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-30nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 08 00 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-30nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-60nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-60nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-nolp-command = [05 01 00 00 00 00 01 38 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 00 39 01 00 00 00 00 03 6d 00 00];
+                    qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-h-sync-pulse = <0x00>;
+                    qcom,compression-mode = "dsc";
+                    qcom,mdss-dsc-slice-height = <0x0c>;
+                    qcom,mdss-dsc-slice-width = <0x21c>;
+                    qcom,mdss-dsc-slice-per-pkt = <0x02>;
+                    qcom,mdss-dsc-bit-per-component = <0x0a>;
+                    qcom,mdss-dsc-bit-per-pixel = <0x08>;
+                    qcom,mdss-dsc-block-prediction-enable;
+                    qcom,mdss-dsi-panel-phy-timings = [00 24 09 09 1a 24 09 09 09 02 04 00 1e 0e];
+                    qcom,display-topology = <0x01 0x01 0x01>;
+                    qcom,default-topology-index = <0x00>;
+                    qcom,dsi-dyn-clk-list = <0x35772240>;
+                };
+
+                timing@1 {
+                    cell-index = <0x01>;
+                    qcom,mdss-dsi-panel-width = <0x438>;
+                    qcom,mdss-dsi-panel-height = <0x96c>;
+                    qcom,mdss-dsi-h-front-porch = <0x64>;
+                    qcom,mdss-dsi-h-back-porch = <0x5c>;
+                    qcom,mdss-dsi-h-pulse-width = <0x08>;
+                    qcom,mdss-dsi-h-sync-skew = <0x00>;
+                    qcom,mdss-dsi-v-back-porch = <0x16>;
+                    qcom,mdss-dsi-v-front-porch = <0x0e>;
+                    qcom,mdss-dsi-v-pulse-width = <0x02>;
+                    qcom,mdss-dsi-panel-framerate = <0x5a>;
+                    qcom,mdss-dsi-panel-clockrate = <0x35772240>;
+                    qcom,mdss-dsi-timing-switch-command = [15 01 00 00 00 00 02 2f 01 15 01 00 00 00 00 02 5a 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f c5 39 01 00 00 00 00 02 ba 00];
+                    qcom,mdss-dsi-on-command = [39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 03 b5 80 00 39 01 00 00 00 00 06 f0 55 aa 52 08 07 39 01 00 00 00 00 04 c0 87 01 08 15 01 00 00 00 00 02 6f 03 39 01 00 00 00 00 0f c0 00 00 00 55 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c1 30 0f 36 64 3b 19 8e 9c 3f c6 26 08 3f c3 fa 9c 00 0f 3d 5e 64 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c1 21 00 00 7b 00 00 82 33 f0 7e 85 3e 76 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c1 22 19 1f 00 21 2d 00 00 00 21 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c2 36 00 36 64 3b 19 71 64 00 05 95 e0 3f 8d 7f 90 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c2 21 34 bc 37 00 00 82 33 30 82 85 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c2 22 19 1f 00 4e 5a 00 00 00 21 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c3 2a 0f 36 64 3b 19 8e 9c 00 3f 2a a8 00 36 7b 0c 7f d5 18 25 84 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c3 60 34 bc 37 89 e9 6b 33 0f 82 7b c1 8a 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c3 00 00 00 00 00 00 00 00 00 60 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c4 2c 00 36 64 3b 19 71 64 3f 8c 91 40 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c4 60 00 00 7b 89 e9 6b 33 c0 7e 7b 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c4 00 00 00 00 00 00 00 00 00 60 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c5 21 00 03 49 03 49 00 00 3f ff 41 76 3f ff 41 76 00 00 0a ca d1 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c5 08 12 fe 1b 00 20 3d 33 f0 e3 e3 03 49 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c5 00 00 00 00 00 00 00 00 00 08 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c6 27 00 03 49 03 49 00 00 00 00 00 00 3f ff 41 76 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c6 08 22 1c 39 00 20 3d 33 30 1d e3 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c6 00 00 00 00 00 00 00 00 00 08 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c7 2b 00 03 49 03 49 00 00 00 00 00 00 00 00 00 00 7f ff f5 35 2f 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c7 14 22 1c 39 00 3e 5b 33 0f 1d 1d fc b7 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c7 00 00 00 00 00 00 00 00 00 14 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c8 2d 00 03 49 03 49 00 00 3f ff 41 76 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c8 14 12 fe 1b 00 3e 5b 33 c0 e3 1d 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c8 00 00 00 00 00 00 00 00 00 14 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f 1b 39 01 00 00 00 00 02 ba 18 39 01 00 00 00 00 02 6f 1c 39 01 00 00 00 00 11 ba 01 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 2c 39 01 00 00 00 00 11 ba 00 01 01 01 00 01 01 01 00 01 01 01 00 00 00 00 39 01 00 00 00 00 02 6f 3c 39 01 00 00 00 00 11 ba 00 01 01 00 00 03 03 00 00 03 03 00 00 00 00 00 39 01 00 00 00 00 02 6f 4c 39 01 00 00 00 00 11 ba 00 01 00 00 00 0b 00 00 00 0b 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 5c 39 01 00 00 00 00 11 ba 01 01 01 01 01 01 01 01 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 6c 39 01 00 00 00 00 11 ba 01 02 00 04 0b 77 03 0b 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 7c 39 01 00 00 00 00 11 ba 01 02 00 04 0b 77 03 0b 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 8c 39 01 00 00 00 00 11 ba 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 9c 39 01 00 00 00 00 09 ba 11 11 70 13 70 03 70 00 39 01 00 00 00 00 02 6f a4 39 01 00 00 00 00 05 ba 00 f6 00 00 39 01 00 00 00 00 02 6f a8 39 01 00 00 00 00 09 ba 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f b0 39 01 00 00 00 00 09 ba 00 00 00 00 00 00 00 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f 08 39 01 00 00 00 00 05 bb 01 00 00 00 39 01 00 00 00 00 02 6f 0c 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 10 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 14 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 18 39 01 00 00 00 00 05 bb 01 1d 1d 00 39 01 00 00 00 00 02 6f 1c 39 01 00 00 00 00 03 bb 01 00 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 02 6f 05 39 01 00 00 00 00 05 c5 15 15 15 dd 39 01 00 00 00 00 06 f0 55 aa 52 08 03 39 01 00 00 00 00 05 c3 02 32 22 22 39 01 00 00 00 00 02 6f 06 39 01 00 00 00 00 05 c3 02 32 22 22 39 01 00 00 00 00 02 6f 0c 39 01 00 00 00 00 02 c3 00 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 2a c3 dd 06 22 0e f4 00 06 20 0e ff 00 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 1a 39 01 00 00 00 00 02 f4 55 39 01 00 00 00 00 02 6f 1d 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 23 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 19 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 28 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 2c 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 05 ff aa 55 a5 81 39 01 00 00 00 00 02 6f 05 39 01 00 00 00 00 02 fe 34 39 01 00 00 00 00 02 6f 02 39 01 00 00 00 00 02 f9 04 39 01 00 00 00 00 02 6f 24 39 01 00 00 00 00 15 fb 00 03 04 55 77 77 77 99 9b 10 00 1e 48 9a bb bc de f0 11 30 39 01 00 00 00 00 02 6f 19 39 01 00 00 00 00 02 fb 30 39 01 00 00 00 00 02 6f 1e 39 01 00 00 00 00 02 fb 0f 39 01 00 00 00 00 02 6f 0d 39 01 00 00 00 00 02 fb 80 39 01 00 00 00 00 02 6f 0a 39 01 00 00 00 00 02 fd 08 39 01 00 00 00 00 05 ff aa 55 a5 83 39 01 00 00 00 00 02 6f 12 39 01 00 00 00 00 02 fe 41 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 31 39 01 00 00 00 00 03 f8 00 fd 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 03 f8 01 4f 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 02 6f 03 39 01 00 00 00 00 02 c7 07 39 01 00 00 00 00 02 17 10 39 01 00 00 00 00 05 2a 00 00 04 37 39 01 00 00 00 00 05 2b 00 00 09 6b 39 01 00 00 00 00 02 26 00 39 01 00 00 00 00 02 2f 01 39 01 00 00 00 00 02 35 00 39 01 00 00 00 00 03 51 0d bb 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 39 01 00 00 00 00 02 53 20 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f c5 39 01 00 00 00 00 02 ba 00 39 01 00 00 00 00 02 6d 00 39 01 00 00 00 00 03 90 03 03 39 01 00 00 00 00 13 91 ab 28 00 0c c2 00 02 0e 01 1f 00 07 08 bb 08 7a 10 f0 05 01 00 00 64 00 01 11 05 01 00 00 00 00 01 29 39 01 00 00 00 00 06 f0 55 aa 52 08 08 39 01 00 00 00 00 02 e0 01];
+                    qcom,mdss-dsi-off-command = [05 01 00 00 01 00 02 28 00 05 01 00 00 64 00 02 10 00];
+                    qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-off-command-state = "dsi_hs_mode";
+                    qcom,mdss-dsi-aod-command-5nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 01 55];
+                    qcom,mdss-dsi-aod-command-5nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-aod-command-30nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 08 00];
+                    qcom,mdss-dsi-aod-command-30nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-aod-command-60nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff];
+                    qcom,mdss-dsi-aod-command-60nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-5nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 01 55 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-5nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-30nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 08 00 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-30nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-60nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-60nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-nolp-command = [05 01 00 00 00 00 01 38 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 02 2f 01 39 01 00 00 00 00 03 6d 00 00];
+                    qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-h-sync-pulse = <0x00>;
+                    qcom,compression-mode = "dsc";
+                    qcom,mdss-dsc-slice-height = <0x0c>;
+                    qcom,mdss-dsc-slice-width = <0x21c>;
+                    qcom,mdss-dsc-slice-per-pkt = <0x02>;
+                    qcom,mdss-dsc-bit-per-component = <0x0a>;
+                    qcom,mdss-dsc-bit-per-pixel = <0x08>;
+                    qcom,mdss-dsc-block-prediction-enable;
+                    qcom,mdss-dsi-panel-phy-timings = [00 1c 07 07 17 21 07 07 08 02 04 00 18 0c];
+                    qcom,display-topology = <0x01 0x01 0x01>;
+                    qcom,default-topology-index = <0x00>;
+                    qcom,dsi-dyn-clk-list = <0x35772240>;
+                };
+
+                timing@2 {
+                    cell-index = <0x02>;
+                    qcom,mdss-dsi-panel-width = <0x438>;
+                    qcom,mdss-dsi-panel-height = <0x96c>;
+                    qcom,mdss-dsi-h-front-porch = <0x64>;
+                    qcom,mdss-dsi-h-back-porch = <0x5c>;
+                    qcom,mdss-dsi-h-pulse-width = <0x08>;
+                    qcom,mdss-dsi-h-sync-skew = <0x00>;
+                    qcom,mdss-dsi-v-back-porch = <0x16>;
+                    qcom,mdss-dsi-v-front-porch = <0x0e>;
+                    qcom,mdss-dsi-v-pulse-width = <0x02>;
+                    qcom,mdss-dsi-panel-framerate = <0x3c>;
+                    qcom,mdss-dsi-panel-clockrate = <0x35772240>;
+                    qcom,mdss-dsi-timing-switch-command = [15 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 00 00 15 01 00 00 00 00 02 5a 01 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f c5 39 01 00 00 00 00 02 ba 00];
+                    qcom,mdss-dsi-on-command = [39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 03 b5 80 00 39 01 00 00 00 00 06 f0 55 aa 52 08 07 39 01 00 00 00 00 04 c0 87 01 08 15 01 00 00 00 00 02 6f 03 39 01 00 00 00 00 0f c0 00 00 00 55 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c1 30 0f 36 64 3b 19 8e 9c 3f c6 26 08 3f c3 fa 9c 00 0f 3d 5e 64 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c1 21 00 00 7b 00 00 82 33 f0 7e 85 3e 76 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c1 22 19 1f 00 21 2d 00 00 00 21 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c2 36 00 36 64 3b 19 71 64 00 05 95 e0 3f 8d 7f 90 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c2 21 34 bc 37 00 00 82 33 30 82 85 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c2 22 19 1f 00 4e 5a 00 00 00 21 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c3 2a 0f 36 64 3b 19 8e 9c 00 3f 2a a8 00 36 7b 0c 7f d5 18 25 84 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c3 60 34 bc 37 89 e9 6b 33 0f 82 7b c1 8a 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c3 00 00 00 00 00 00 00 00 00 60 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c4 2c 00 36 64 3b 19 71 64 3f 8c 91 40 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c4 60 00 00 7b 89 e9 6b 33 c0 7e 7b 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c4 00 00 00 00 00 00 00 00 00 60 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c5 21 00 03 49 03 49 00 00 3f ff 41 76 3f ff 41 76 00 00 0a ca d1 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c5 08 12 fe 1b 00 20 3d 33 f0 e3 e3 03 49 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c5 00 00 00 00 00 00 00 00 00 08 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c6 27 00 03 49 03 49 00 00 00 00 00 00 3f ff 41 76 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c6 08 22 1c 39 00 20 3d 33 30 1d e3 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c6 00 00 00 00 00 00 00 00 00 08 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c7 2b 00 03 49 03 49 00 00 00 00 00 00 00 00 00 00 7f ff f5 35 2f 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c7 14 22 1c 39 00 3e 5b 33 0f 1d 1d fc b7 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c7 00 00 00 00 00 00 00 00 00 14 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c8 2d 00 03 49 03 49 00 00 3f ff 41 76 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c8 14 12 fe 1b 00 3e 5b 33 c0 e3 1d 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c8 00 00 00 00 00 00 00 00 00 14 40 40 40 40 40 40 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 c9 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 ca 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 cb 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 00 39 01 00 00 00 00 16 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 11 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 01 00 00 00 00 02 6f 25 39 01 00 00 00 00 11 cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f 1b 39 01 00 00 00 00 02 ba 18 39 01 00 00 00 00 02 6f 1c 39 01 00 00 00 00 11 ba 01 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 2c 39 01 00 00 00 00 11 ba 00 01 01 01 00 01 01 01 00 01 01 01 00 00 00 00 39 01 00 00 00 00 02 6f 3c 39 01 00 00 00 00 11 ba 00 01 01 00 00 03 03 00 00 03 03 00 00 00 00 00 39 01 00 00 00 00 02 6f 4c 39 01 00 00 00 00 11 ba 00 01 00 00 00 0b 00 00 00 0b 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 5c 39 01 00 00 00 00 11 ba 01 01 01 01 01 01 01 01 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 6c 39 01 00 00 00 00 11 ba 01 02 00 04 0b 77 03 0b 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 7c 39 01 00 00 00 00 11 ba 01 02 00 04 0b 77 03 0b 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 8c 39 01 00 00 00 00 11 ba 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f 9c 39 01 00 00 00 00 09 ba 11 11 70 13 70 03 70 00 39 01 00 00 00 00 02 6f a4 39 01 00 00 00 00 05 ba 00 f6 00 00 39 01 00 00 00 00 02 6f a8 39 01 00 00 00 00 09 ba 00 00 00 00 00 00 00 00 39 01 00 00 00 00 02 6f b0 39 01 00 00 00 00 09 ba 00 00 00 00 00 00 00 00 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f 08 39 01 00 00 00 00 05 bb 01 00 00 00 39 01 00 00 00 00 02 6f 0c 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 10 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 14 39 01 00 00 00 00 05 bb 00 00 00 00 39 01 00 00 00 00 02 6f 18 39 01 00 00 00 00 05 bb 01 1d 1d 00 39 01 00 00 00 00 02 6f 1c 39 01 00 00 00 00 03 bb 01 00 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 02 6f 05 39 01 00 00 00 00 05 c5 15 15 15 dd 39 01 00 00 00 00 06 f0 55 aa 52 08 03 39 01 00 00 00 00 05 c3 02 32 22 22 39 01 00 00 00 00 02 6f 06 39 01 00 00 00 00 05 c3 02 32 22 22 39 01 00 00 00 00 02 6f 0c 39 01 00 00 00 00 02 c3 00 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 2a c3 dd 06 22 0e f4 00 06 20 0e ff 00 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 03 d0 0e 05 2c 13 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 1a 39 01 00 00 00 00 02 f4 55 39 01 00 00 00 00 02 6f 1d 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 23 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 19 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 28 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 02 6f 2c 39 01 00 00 00 00 02 f2 00 39 01 00 00 00 00 05 ff aa 55 a5 81 39 01 00 00 00 00 02 6f 05 39 01 00 00 00 00 02 fe 34 39 01 00 00 00 00 02 6f 02 39 01 00 00 00 00 02 f9 04 39 01 00 00 00 00 02 6f 24 39 01 00 00 00 00 15 fb 00 03 04 55 77 77 77 99 9b 10 00 1e 48 9a bb bc de f0 11 30 39 01 00 00 00 00 02 6f 19 39 01 00 00 00 00 02 fb 30 39 01 00 00 00 00 02 6f 1e 39 01 00 00 00 00 02 fb 0f 39 01 00 00 00 00 02 6f 0d 39 01 00 00 00 00 02 fb 80 39 01 00 00 00 00 02 6f 0a 39 01 00 00 00 00 02 fd 08 39 01 00 00 00 00 05 ff aa 55 a5 83 39 01 00 00 00 00 02 6f 12 39 01 00 00 00 00 02 fe 41 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 31 39 01 00 00 00 00 03 f8 00 fd 39 01 00 00 00 00 05 ff aa 55 a5 80 39 01 00 00 00 00 02 6f 15 39 01 00 00 00 00 03 f8 01 4f 39 01 00 00 00 00 06 f0 55 aa 52 08 01 39 01 00 00 00 00 02 6f 03 39 01 00 00 00 00 02 c7 07 39 01 00 00 00 00 02 17 10 39 01 00 00 00 00 05 2a 00 00 04 37 39 01 00 00 00 00 05 2b 00 00 09 6b 39 01 00 00 00 00 02 26 00 15 01 00 00 00 00 02 2f 30 39 01 00 00 00 00 03 6d 00 00 15 01 00 00 00 00 02 5a 01 39 01 00 00 00 00 02 35 00 39 01 00 00 00 00 03 51 0d bb 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 39 01 00 00 00 00 02 53 20 39 01 00 00 00 00 06 f0 55 aa 52 08 00 39 01 00 00 00 00 02 6f c5 39 01 00 00 00 00 02 ba 00 39 01 00 00 00 00 02 6d 00 39 01 00 00 00 00 03 90 03 03 39 01 00 00 00 00 13 91 ab 28 00 0c c2 00 02 0e 01 1f 00 07 08 bb 08 7a 10 f0 05 01 00 00 64 00 01 11 05 01 00 00 00 00 01 29 39 01 00 00 00 00 06 f0 55 aa 52 08 08 39 01 00 00 00 00 02 e0 01];
+                    qcom,mdss-dsi-off-command = [05 01 00 00 01 00 02 28 00 05 01 00 00 64 00 02 10 00];
+                    qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-off-command-state = "dsi_hs_mode";
+                    qcom,mdss-dsi-aod-command-5nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 01 55];
+                    qcom,mdss-dsi-aod-command-5nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-aod-command-30nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 08 00];
+                    qcom,mdss-dsi-aod-command-30nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-aod-command-60nit = [39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff];
+                    qcom,mdss-dsi-aod-command-60nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-5nit = [15 01 00 00 00 00 02 5a 00 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 01 55 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-5nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-30nit = [15 01 00 00 00 00 02 5a 00 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 08 00 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-30nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command-60nit = [15 01 00 00 00 00 02 5a 00 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-60nit-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-lp1-command = [15 01 00 00 00 00 02 5a 00 39 01 00 00 00 00 02 6f 04 39 01 00 00 00 00 03 51 0f ff 05 01 00 00 00 00 01 39 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 03 6d 05 01];
+                    qcom,mdss-dsi-lp1-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-nolp-command = [05 01 00 00 00 00 01 38 39 01 00 00 00 00 01 2c 39 01 00 00 00 00 03 6d 00 00 15 01 00 00 00 00 02 5a 01];
+                    qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-h-sync-pulse = <0x00>;
+                    qcom,compression-mode = "dsc";
+                    qcom,mdss-dsc-slice-height = <0x0c>;
+                    qcom,mdss-dsc-slice-width = <0x21c>;
+                    qcom,mdss-dsc-slice-per-pkt = <0x02>;
+                    qcom,mdss-dsc-bit-per-component = <0x0a>;
+                    qcom,mdss-dsc-bit-per-pixel = <0x08>;
+                    qcom,mdss-dsc-block-prediction-enable;
+                    qcom,mdss-dsi-panel-phy-timings = [00 24 09 09 1a 24 09 09 09 02 04 00 1e 0e];
+                    qcom,display-topology = <0x01 0x01 0x01>;
+                    qcom,default-topology-index = <0x00>;
+                    qcom,dsi-dyn-clk-list = <0x35772240>;
+                };
+            };
+        };
+
+        qcom,mdss_dsi_rm692e5_visionox_amoled_120hz_cmd {
+            qcom,mdss-dsi-panel-name = "rm692e5 amoled fhd+ 120hz cmd mode dsi visionox panel";
+            qcom,mdss-dsi-panel-type = "dsi_cmd_mode";
+            qcom,mdss-dsi-panel-physical-type = "oled";
+            qcom,mdss-dsi-virtual-channel-id = <0x00>;
+            qcom,mdss-dsi-stream = <0x00>;
+            qcom,mdss-dsi-bpp = <0x18>;
+            qcom,mdss-dsi-color-order = "rgb_swap_rgb";
+            qcom,mdss-dsi-underflow-color = <0xff>;
+            qcom,mdss-dsi-border-color = <0x00>;
+            qcom,dsi-ctrl-num = <0x00>;
+            qcom,dsi-phy-num = <0x00>;
+            qcom,mdss-dsi-traffic-mode = "non_burst_sync_event";
+            qcom,mdss-dsi-lane-map = "lane_map_0123";
+            qcom,mdss-dsi-bllp-eof-power-mode;
+            qcom,mdss-dsi-bllp-power-mode;
+            qcom,mdss-dsi-lane-0-state;
+            qcom,mdss-dsi-lane-1-state;
+            qcom,mdss-dsi-lane-2-state;
+            qcom,mdss-dsi-lane-3-state;
+            qcom,mdss-dsi-dma-trigger = "trigger_sw";
+            qcom,mdss-dsi-mdp-trigger = "none";
+            qcom,mdss-dsi-lp11-init;
+            qcom,mdss-dsi-reset-sequence = <0x01 0x0a 0x00 0x01 0x01 0x20>;
+            qcom,mdss-pan-physical-width-dimension = <0x44>;
+            qcom,mdss-pan-physical-height-dimension = <0x98>;
+            qcom,mdss-dsi-tx-eot-append;
+            qcom,mdss-dsi-rx-eot-ignore;
+            qcom,mdss-dsi-panel-hdr-enabled;
+            qcom,mdss-dsi-panel-hdr-color-primaries = <0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+            qcom,mdss-dsi-panel-peak-brightness = <0x401640>;
+            qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
+            qcom,mdss-dsi-te-pin-select = <0x01>;
+            qcom,mdss-dsi-wr-mem-start = <0x2c>;
+            qcom,mdss-dsi-wr-mem-continue = <0x3c>;
+            qcom,mdss-dsi-te-dcs-command = <0x01>;
+            qcom,mdss-dsi-te-check-enable;
+            qcom,mdss-dsi-te-using-te-pin;
+            qcom,mdss-dsi-panel-status-check-mode = "reg_read";
+            qcom,mdss-dsi-panel-status-command = <0x6010001 0x10a>;
+            qcom,mdss-dsi-panel-status-command-state = "dsi_lp_mode";
+            qcom,mdss-dsi-panel-status-value = <0x9c>;
+            qcom,mdss-dsi-panel-status-read-length = <0x01>;
+            qcom,dsi-select-clocks = "pll_byte_clk0", "pll_dsi_clk0";
+            qcom,dynamic-mode-switch-enabled;
+            qcom,dynamic-mode-switch-type = "dynamic-resolution-switch-immediate";
+            qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+            qcom,mdss-dsi-bl-min-level = <0x0a>;
+            qcom,mdss-dsi-bl-max-level = <0xfff>;
+            qcom,mdss-brightness-max-level = <0xfff>;
+            qcom,mdss-brightness-default-level = <0x666>;
+            qcom,mdss-dsi-bl-inverted-dbv;
+            qcom,platform-reset-gpio = <&tlmm 0x00 0x00>;
+
+            qcom,mdss-dsi-display-timings {
+
+                timing@0 {
+                    cell-index = <0x00>;
+                    qcom,mdss-dsi-panel-width = <0x438>;
+                    qcom,mdss-dsi-panel-height = <0x960>;
+                    qcom,mdss-dsi-h-front-porch = <0x1a>;
+                    qcom,mdss-dsi-h-back-porch = <0x24>;
+                    qcom,mdss-dsi-h-pulse-width = <0x27>;
+                    qcom,mdss-dsi-h-sync-skew = <0x00>;
+                    qcom,mdss-dsi-v-back-porch = <0x10>;
+                    qcom,mdss-dsi-v-front-porch = <0x10>;
+                    qcom,mdss-dsi-v-pulse-width = <0x15>;
+                    qcom,mdss-dsi-panel-framerate = <0x78>;
+                    qcom,mdss-dsi-timing-switch-command = [15 01 00 00 00 00 02 fe 40 15 01 00 00 11 00 02 bd 07 15 01 00 00 00 00 02 fe 00];
+                    qcom,mdss-dsi-on-command = [15 01 00 00 00 00 02 fe 40 15 01 00 00 11 00 02 bd 07 15 01 00 00 00 00 02 fe d2 15 01 00 00 00 00 02 50 11 15 01 00 00 00 00 02 51 ab 15 01 00 00 00 00 02 52 30 15 01 00 00 00 00 02 53 09 15 01 00 00 00 00 02 54 60 15 01 00 00 00 00 02 55 04 15 01 00 00 00 00 02 56 38 15 01 00 00 00 00 02 58 00 15 01 00 00 00 00 02 59 14 15 01 00 00 00 00 02 5a 02 15 01 00 00 00 00 02 5b 1c 15 01 00 00 00 00 02 5c 02 15 01 00 00 00 00 02 5d 00 15 01 00 00 00 00 02 5e 20 15 01 00 00 00 00 02 5f 01 15 01 00 00 00 00 02 60 e8 15 01 00 00 00 00 02 61 00 15 01 00 00 00 00 02 62 07 15 01 00 00 00 00 02 63 0c 15 01 00 00 00 00 02 64 05 15 01 00 00 00 00 02 65 0e 15 01 00 00 00 00 02 66 05 15 01 00 00 00 00 02 67 16 15 01 00 00 00 00 02 68 18 15 01 00 00 00 00 02 69 00 15 01 00 00 00 00 02 6a 10 15 01 00 00 00 00 02 6b f0 15 01 00 00 00 00 02 6c 07 15 01 00 00 00 00 02 6d 10 15 01 00 00 00 00 02 6e 20 15 01 00 00 00 00 02 6f 00 15 01 00 00 00 00 02 70 06 15 01 00 00 00 00 02 71 0f 15 01 00 00 00 00 02 72 0f 15 01 00 00 00 00 02 73 33 15 01 00 00 00 00 02 74 0e 15 01 00 00 00 00 02 75 1c 15 01 00 00 00 00 02 76 2a 15 01 00 00 00 00 02 77 38 15 01 00 00 00 00 02 78 46 15 01 00 00 00 00 02 79 54 15 01 00 00 00 00 02 7a 62 15 01 00 00 00 00 02 7b 69 15 01 00 00 00 00 02 7c 70 15 01 00 00 00 00 02 7d 77 15 01 00 00 00 00 02 7e 79 15 01 00 00 00 00 02 7f 7b 15 01 00 00 00 00 02 80 7d 15 01 00 00 00 00 02 81 7e 15 01 00 00 00 00 02 82 01 15 01 00 00 00 00 02 83 02 15 01 00 00 00 00 02 84 22 15 01 00 00 00 00 02 85 00 15 01 00 00 00 00 02 86 2a 15 01 00 00 00 00 02 87 40 15 01 00 00 00 00 02 88 2a 15 01 00 00 00 00 02 89 be 15 01 00 00 00 00 02 8a 3a 15 01 00 00 00 00 02 8b fc 15 01 00 00 00 00 02 8c 3a 15 01 00 00 00 00 02 8d fa 15 01 00 00 00 00 02 8e 3a 15 01 00 00 00 00 02 8f f8 15 01 00 00 00 00 02 90 3b 15 01 00 00 00 00 02 91 38 15 01 00 00 00 00 02 92 3b 15 01 00 00 00 00 02 93 78 15 01 00 00 00 00 02 94 3b 15 01 00 00 00 00 02 95 b6 15 01 00 00 00 00 02 96 4b 15 01 00 00 00 00 02 97 f6 15 01 00 00 00 00 02 98 4c 15 01 00 00 00 00 02 99 34 15 01 00 00 00 00 02 9a 4c 15 01 00 00 00 00 02 9b 74 15 01 00 00 00 00 02 9c 5c 15 01 00 00 00 00 02 9d 74 15 01 00 00 00 00 02 9e 8c 15 01 00 00 00 00 02 9f f4 15 01 00 00 00 00 02 a2 02 15 01 00 00 00 00 02 a3 1c 15 01 00 00 00 00 02 a4 00 15 01 00 00 00 00 02 a5 00 15 01 00 00 00 00 02 a6 00 15 01 00 00 00 00 02 a7 00 15 01 00 00 00 00 02 a9 00 15 01 00 00 00 00 02 aa 00 15 01 00 00 00 00 02 a0 80 15 01 00 00 00 00 02 fe a1 15 01 00 00 00 00 02 cd 6b 15 01 00 00 00 00 02 ce bb 15 01 00 00 00 00 02 fe d1 15 01 00 00 00 00 02 b4 01 15 01 00 00 00 00 02 fe 38 15 01 00 00 00 00 02 17 0f 15 01 00 00 00 00 02 18 0f 15 01 00 00 00 00 02 fe 00 15 01 00 00 00 00 02 fa 01 15 01 00 00 00 00 02 c2 08 15 01 00 00 00 00 02 35 00 15 01 00 00 00 00 03 51 0d bb 05 01 00 00 32 00 02 11 00 05 01 00 00 01 00 02 29 00];
+                    qcom,mdss-dsi-off-command = [05 01 00 00 01 00 02 28 00 05 01 00 00 01 00 02 10 00];
+                    qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-off-command-state = "dsi_hs_mode";
+                    qcom,mdss-dsi-lp1-command = [15 01 00 00 00 00 02 fe 00 05 01 00 00 00 00 01 39];
+                    qcom,mdss-dsi-lp1-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-nolp-command = [15 01 00 00 00 00 02 fe 00 05 01 00 00 00 00 01 38];
+                    qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-h-sync-pulse = <0x00>;
+                    qcom,compression-mode = "dsc";
+                    qcom,mdss-dsc-slice-height = <0x14>;
+                    qcom,mdss-dsc-slice-width = <0x21c>;
+                    qcom,mdss-dsc-slice-per-pkt = <0x02>;
+                    qcom,mdss-dsc-bit-per-component = <0x0a>;
+                    qcom,mdss-dsc-bit-per-pixel = <0x08>;
+                    qcom,mdss-dsc-block-prediction-enable;
+                    qcom,mdss-dsi-panel-phy-timings = [00 1c 07 07 17 16 07 07 08 02 04 00 18 0c];
+                    qcom,display-topology = <0x01 0x01 0x01>;
+                    qcom,default-topology-index = <0x00>;
+                };
+
+                timing@1 {
+                    cell-index = <0x01>;
+                    qcom,mdss-dsi-panel-width = <0x438>;
+                    qcom,mdss-dsi-panel-height = <0x960>;
+                    qcom,mdss-dsi-h-front-porch = <0x1a>;
+                    qcom,mdss-dsi-h-back-porch = <0x24>;
+                    qcom,mdss-dsi-h-pulse-width = <0x27>;
+                    qcom,mdss-dsi-h-sync-skew = <0x00>;
+                    qcom,mdss-dsi-v-back-porch = <0x10>;
+                    qcom,mdss-dsi-v-front-porch = <0x10>;
+                    qcom,mdss-dsi-v-pulse-width = <0x15>;
+                    qcom,mdss-dsi-panel-framerate = <0x5a>;
+                    qcom,mdss-dsi-timing-switch-command = [15 01 00 00 00 00 02 fe 40 15 01 00 00 17 00 02 bd 06 15 01 00 00 00 00 02 fe 00];
+                    qcom,mdss-dsi-on-command = [15 01 00 00 00 00 02 fe 40 15 01 00 00 17 00 02 bd 06 15 01 00 00 00 00 02 fe d2 15 01 00 00 00 00 02 50 11 15 01 00 00 00 00 02 51 ab 15 01 00 00 00 00 02 52 30 15 01 00 00 00 00 02 53 09 15 01 00 00 00 00 02 54 60 15 01 00 00 00 00 02 55 04 15 01 00 00 00 00 02 56 38 15 01 00 00 00 00 02 58 00 15 01 00 00 00 00 02 59 14 15 01 00 00 00 00 02 5a 02 15 01 00 00 00 00 02 5b 1c 15 01 00 00 00 00 02 5c 02 15 01 00 00 00 00 02 5d 00 15 01 00 00 00 00 02 5e 20 15 01 00 00 00 00 02 5f 01 15 01 00 00 00 00 02 60 e8 15 01 00 00 00 00 02 61 00 15 01 00 00 00 00 02 62 07 15 01 00 00 00 00 02 63 0c 15 01 00 00 00 00 02 64 05 15 01 00 00 00 00 02 65 0e 15 01 00 00 00 00 02 66 05 15 01 00 00 00 00 02 67 16 15 01 00 00 00 00 02 68 18 15 01 00 00 00 00 02 69 00 15 01 00 00 00 00 02 6a 10 15 01 00 00 00 00 02 6b f0 15 01 00 00 00 00 02 6c 07 15 01 00 00 00 00 02 6d 10 15 01 00 00 00 00 02 6e 20 15 01 00 00 00 00 02 6f 00 15 01 00 00 00 00 02 70 06 15 01 00 00 00 00 02 71 0f 15 01 00 00 00 00 02 72 0f 15 01 00 00 00 00 02 73 33 15 01 00 00 00 00 02 74 0e 15 01 00 00 00 00 02 75 1c 15 01 00 00 00 00 02 76 2a 15 01 00 00 00 00 02 77 38 15 01 00 00 00 00 02 78 46 15 01 00 00 00 00 02 79 54 15 01 00 00 00 00 02 7a 62 15 01 00 00 00 00 02 7b 69 15 01 00 00 00 00 02 7c 70 15 01 00 00 00 00 02 7d 77 15 01 00 00 00 00 02 7e 79 15 01 00 00 00 00 02 7f 7b 15 01 00 00 00 00 02 80 7d 15 01 00 00 00 00 02 81 7e 15 01 00 00 00 00 02 82 01 15 01 00 00 00 00 02 83 02 15 01 00 00 00 00 02 84 22 15 01 00 00 00 00 02 85 00 15 01 00 00 00 00 02 86 2a 15 01 00 00 00 00 02 87 40 15 01 00 00 00 00 02 88 2a 15 01 00 00 00 00 02 89 be 15 01 00 00 00 00 02 8a 3a 15 01 00 00 00 00 02 8b fc 15 01 00 00 00 00 02 8c 3a 15 01 00 00 00 00 02 8d fa 15 01 00 00 00 00 02 8e 3a 15 01 00 00 00 00 02 8f f8 15 01 00 00 00 00 02 90 3b 15 01 00 00 00 00 02 91 38 15 01 00 00 00 00 02 92 3b 15 01 00 00 00 00 02 93 78 15 01 00 00 00 00 02 94 3b 15 01 00 00 00 00 02 95 b6 15 01 00 00 00 00 02 96 4b 15 01 00 00 00 00 02 97 f6 15 01 00 00 00 00 02 98 4c 15 01 00 00 00 00 02 99 34 15 01 00 00 00 00 02 9a 4c 15 01 00 00 00 00 02 9b 74 15 01 00 00 00 00 02 9c 5c 15 01 00 00 00 00 02 9d 74 15 01 00 00 00 00 02 9e 8c 15 01 00 00 00 00 02 9f f4 15 01 00 00 00 00 02 a2 02 15 01 00 00 00 00 02 a3 1c 15 01 00 00 00 00 02 a4 00 15 01 00 00 00 00 02 a5 00 15 01 00 00 00 00 02 a6 00 15 01 00 00 00 00 02 a7 00 15 01 00 00 00 00 02 a9 00 15 01 00 00 00 00 02 aa 00 15 01 00 00 00 00 02 a0 80 15 01 00 00 00 00 02 fe a1 15 01 00 00 00 00 02 cd 6b 15 01 00 00 00 00 02 ce bb 15 01 00 00 00 00 02 fe d1 15 01 00 00 00 00 02 b4 01 15 01 00 00 00 00 02 fe 38 15 01 00 00 00 00 02 17 0f 15 01 00 00 00 00 02 18 0f 15 01 00 00 00 00 02 fe 00 15 01 00 00 00 00 02 fa 01 15 01 00 00 00 00 02 c2 08 15 01 00 00 00 00 02 35 00 15 01 00 00 00 00 03 51 0d bb 05 01 00 00 32 00 02 11 00 05 01 00 00 01 00 02 29 00];
+                    qcom,mdss-dsi-off-command = [05 01 00 00 01 00 02 28 00 05 01 00 00 01 00 02 10 00];
+                    qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-off-command-state = "dsi_hs_mode";
+                    qcom,mdss-dsi-lp1-command = [15 01 00 00 00 00 02 fe 00 05 01 00 00 00 00 01 39];
+                    qcom,mdss-dsi-lp1-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-nolp-command = [15 01 00 00 00 00 02 fe 00 05 01 00 00 00 00 01 38];
+                    qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-h-sync-pulse = <0x00>;
+                    qcom,compression-mode = "dsc";
+                    qcom,mdss-dsc-slice-height = <0x14>;
+                    qcom,mdss-dsc-slice-width = <0x21c>;
+                    qcom,mdss-dsc-slice-per-pkt = <0x02>;
+                    qcom,mdss-dsc-bit-per-component = <0x0a>;
+                    qcom,mdss-dsc-bit-per-pixel = <0x08>;
+                    qcom,mdss-dsc-block-prediction-enable;
+                    qcom,mdss-dsi-panel-phy-timings = [00 16 05 05 14 1f 06 06 06 02 04 00 13 0b];
+                    qcom,display-topology = <0x01 0x01 0x01>;
+                    qcom,default-topology-index = <0x00>;
+                };
+
+                timing@2 {
+                    cell-index = <0x02>;
+                    qcom,mdss-dsi-panel-width = <0x438>;
+                    qcom,mdss-dsi-panel-height = <0x960>;
+                    qcom,mdss-dsi-h-front-porch = <0x1a>;
+                    qcom,mdss-dsi-h-back-porch = <0x24>;
+                    qcom,mdss-dsi-h-pulse-width = <0x27>;
+                    qcom,mdss-dsi-h-sync-skew = <0x00>;
+                    qcom,mdss-dsi-v-back-porch = <0x10>;
+                    qcom,mdss-dsi-v-front-porch = <0x10>;
+                    qcom,mdss-dsi-v-pulse-width = <0x15>;
+                    qcom,mdss-dsi-panel-framerate = <0x3c>;
+                    qcom,mdss-dsi-timing-switch-command = [15 01 00 00 00 00 02 fe 40 15 01 00 00 22 00 02 bd 00 15 01 00 00 00 00 02 fe 00];
+                    qcom,mdss-dsi-on-command = [15 01 00 00 00 00 02 fe 40 15 01 00 00 22 00 02 bd 00 15 01 00 00 00 00 02 fe d2 15 01 00 00 00 00 02 50 11 15 01 00 00 00 00 02 51 ab 15 01 00 00 00 00 02 52 30 15 01 00 00 00 00 02 53 09 15 01 00 00 00 00 02 54 60 15 01 00 00 00 00 02 55 04 15 01 00 00 00 00 02 56 38 15 01 00 00 00 00 02 58 00 15 01 00 00 00 00 02 59 14 15 01 00 00 00 00 02 5a 02 15 01 00 00 00 00 02 5b 1c 15 01 00 00 00 00 02 5c 02 15 01 00 00 00 00 02 5d 00 15 01 00 00 00 00 02 5e 20 15 01 00 00 00 00 02 5f 01 15 01 00 00 00 00 02 60 e8 15 01 00 00 00 00 02 61 00 15 01 00 00 00 00 02 62 07 15 01 00 00 00 00 02 63 0c 15 01 00 00 00 00 02 64 05 15 01 00 00 00 00 02 65 0e 15 01 00 00 00 00 02 66 05 15 01 00 00 00 00 02 67 16 15 01 00 00 00 00 02 68 18 15 01 00 00 00 00 02 69 00 15 01 00 00 00 00 02 6a 10 15 01 00 00 00 00 02 6b f0 15 01 00 00 00 00 02 6c 07 15 01 00 00 00 00 02 6d 10 15 01 00 00 00 00 02 6e 20 15 01 00 00 00 00 02 6f 00 15 01 00 00 00 00 02 70 06 15 01 00 00 00 00 02 71 0f 15 01 00 00 00 00 02 72 0f 15 01 00 00 00 00 02 73 33 15 01 00 00 00 00 02 74 0e 15 01 00 00 00 00 02 75 1c 15 01 00 00 00 00 02 76 2a 15 01 00 00 00 00 02 77 38 15 01 00 00 00 00 02 78 46 15 01 00 00 00 00 02 79 54 15 01 00 00 00 00 02 7a 62 15 01 00 00 00 00 02 7b 69 15 01 00 00 00 00 02 7c 70 15 01 00 00 00 00 02 7d 77 15 01 00 00 00 00 02 7e 79 15 01 00 00 00 00 02 7f 7b 15 01 00 00 00 00 02 80 7d 15 01 00 00 00 00 02 81 7e 15 01 00 00 00 00 02 82 01 15 01 00 00 00 00 02 83 02 15 01 00 00 00 00 02 84 22 15 01 00 00 00 00 02 85 00 15 01 00 00 00 00 02 86 2a 15 01 00 00 00 00 02 87 40 15 01 00 00 00 00 02 88 2a 15 01 00 00 00 00 02 89 be 15 01 00 00 00 00 02 8a 3a 15 01 00 00 00 00 02 8b fc 15 01 00 00 00 00 02 8c 3a 15 01 00 00 00 00 02 8d fa 15 01 00 00 00 00 02 8e 3a 15 01 00 00 00 00 02 8f f8 15 01 00 00 00 00 02 90 3b 15 01 00 00 00 00 02 91 38 15 01 00 00 00 00 02 92 3b 15 01 00 00 00 00 02 93 78 15 01 00 00 00 00 02 94 3b 15 01 00 00 00 00 02 95 b6 15 01 00 00 00 00 02 96 4b 15 01 00 00 00 00 02 97 f6 15 01 00 00 00 00 02 98 4c 15 01 00 00 00 00 02 99 34 15 01 00 00 00 00 02 9a 4c 15 01 00 00 00 00 02 9b 74 15 01 00 00 00 00 02 9c 5c 15 01 00 00 00 00 02 9d 74 15 01 00 00 00 00 02 9e 8c 15 01 00 00 00 00 02 9f f4 15 01 00 00 00 00 02 a2 02 15 01 00 00 00 00 02 a3 1c 15 01 00 00 00 00 02 a4 00 15 01 00 00 00 00 02 a5 00 15 01 00 00 00 00 02 a6 00 15 01 00 00 00 00 02 a7 00 15 01 00 00 00 00 02 a9 00 15 01 00 00 00 00 02 aa 00 15 01 00 00 00 00 02 a0 80 15 01 00 00 00 00 02 fe a1 15 01 00 00 00 00 02 cd 6b 15 01 00 00 00 00 02 ce bb 15 01 00 00 00 00 02 fe d1 15 01 00 00 00 00 02 b4 01 15 01 00 00 00 00 02 fe 38 15 01 00 00 00 00 02 17 0f 15 01 00 00 00 00 02 18 0f 15 01 00 00 00 00 02 fe 00 15 01 00 00 00 00 02 fa 01 15 01 00 00 00 00 02 c2 08 15 01 00 00 00 00 02 35 00 15 01 00 00 00 00 03 51 0d bb 05 01 00 00 32 00 02 11 00 05 01 00 00 01 00 02 29 00];
+                    qcom,mdss-dsi-off-command = [05 01 00 00 01 00 02 28 00 05 01 00 00 01 00 02 10 00];
+                    qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-off-command-state = "dsi_hs_mode";
+                    qcom,mdss-dsi-lp1-command = [15 01 00 00 00 00 02 fe 00 05 01 00 00 00 00 01 39];
+                    qcom,mdss-dsi-lp1-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-nolp-command = [15 01 00 00 00 00 02 fe 00 05 01 00 00 00 00 01 38];
+                    qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+                    qcom,mdss-dsi-h-sync-pulse = <0x00>;
+                    qcom,compression-mode = "dsc";
+                    qcom,mdss-dsc-slice-height = <0x14>;
+                    qcom,mdss-dsc-slice-width = <0x21c>;
+                    qcom,mdss-dsc-slice-per-pkt = <0x02>;
+                    qcom,mdss-dsc-bit-per-component = <0x0a>;
+                    qcom,mdss-dsc-bit-per-pixel = <0x08>;
+                    qcom,mdss-dsc-block-prediction-enable;
+                    qcom,mdss-dsi-panel-phy-timings = [00 11 03 04 12 1e 04 04 03 02 04 00 0e 09];
+                    qcom,display-topology = <0x01 0x01 0x01>;
+                    qcom,default-topology-index = <0x00>;
+                };
+            };
+        };
+    };
+
+    goodix_fp {
+        compatible = "goodix,fingerprint";
+        fp-gpio-irq = <&tlmm 40 0>;
+        fp-gpio-reset = <&tlmm 41 0>;
+        status = "disabled";
+    };
+
+    /* Same SM8475 DWC3 + eUSB2 controller as diting (pong also has an eUSB2 repeater). */
+    ssusb@a600000 {
+        usb-role-switch;
+        compatible = "qcom,dwc-usb3-msm";
+        reg = <0x0 0xa600000 0x0 0x100000>;
+        reg-names = "core_base";
+        #address-cells = <0x01>;
+        #size-cells = <0x01>;
+        ranges = <0xa600000 0x0 0xa600000 0x100000>;
+        qcom,use-pdc-interrupts;
+        qcom,use-eusb2-phy;
+        qcom,dis-sending-cm-l1-quirk;
+        qcom,core-clk-rate = <0xbebc200>;
+        qcom,core-clk-rate-disconnected = <0x7f28155>;
+        qcom,core-clk-rate-hs = <0x3f940ab>;
+        qcom,pm-qos-latency = <0x02>;
+        qcom,num-gsi-evt-buffs = <0x03>;
+        qcom,gsi-reg-offset = <0xfc 0x110 0x120 0x130 0x144 0x1a4>;
+        dwc3@a600000 {
+            usb-role-switch;
+            compatible = "snps,dwc3";
+            reg = <0xa600000 0xd93c>;
+            qcom,iommu-dma = "atomic";
+            qcom,iommu-dma-addr-pool = <0x90000000 0x60000000>;
+            dma-coherent;
+            interrupts = <0x00 0x85 0x04>;
+            snps,disable-clk-gating;
+            snps,has-lpm-erratum;
+            snps,hird-threshold = [00];
+            snps,is-utmi-l1-suspend;
+            snps,usb2-gadget-lpm-disable;
+            snps,dis_u2_susphy_quirk;
+            snps,dis_u3_susphy_quirk;
+            snps,ssp-u3-u0-quirk;
+            tx-fifo-resize;
+            dr_mode = "otg";
+            maximum-speed = "high-speed";
+        };
+    };
+
+    /* ADSP battmgr over pmic_glink (live: /soc/qcom,pmic_glink/qcom,battery_charger). */
+    qcom,pmic_glink {
+        compatible = "qcom,pmic-glink";
+        qcom,pmic-glink-channel = "PMIC_RTR_ADSP_APPS";
+        qcom,subsys-name = "lpass";
+        qcom,protection-domain = "tms/servreg", "msm/adsp/charger_pd";
+        qcom,battery_charger {
+            compatible = "qcom,battery-charger";
+            qcom,wireless-fw-name = "idt9415.bin";
+            qcom,thermal-mitigation = <0x895440 0x81b320 0x7a1200 0x7270e0 0x6acfc0 0x632ea0 0x5b8d80 0x53ec60 0x4c4b40 0x44aa20 0x3d0900 0x3567e0 0x2dc6c0 0x2625a0 0x249f00 0x1e8480 0x186a00 0x16e360 0x124f80 0xf4240 0x7a120 0x00>;
+        };
+    };
+
+    /* PMK8350 PON (power, vol-down) and PM8350 (SID1) GPIO6 vol-up, as in the live gpio-keys. */
+    diting-buttons {
+        compatible = "diting,pm8350-keys";
+        core-base = /bits/ 64 <0xc400000>;
+        cnfg-base = /bits/ 64 <0xc42d000>;
+        observer-base = /bits/ 64 <0xc440000>;
+        ee = <0>; pon-ppid = <0x13>; volume-up-ppid = <0x18d>;
+    };
+};
+
+/* UFS: hardware description only. RAM-only boot keeps it out of the ADT (--no-ufs) so no
+   driver ever publishes, reads or writes the phone's storage. Values are SoC-level and match
+   the live /soc/ufshc@1d84000 (SPI 265, SMMU stream 0xe0). */
+&ufs {
+    status = "okay";
+    reg = <0x0 0x1d84000 0x0 0x3000>,
+          <0x0 0x1d88000 0x0 0x8000>,
+          <0x0 0x1d90000 0x0 0x9000>;
+    reg-names = "ufs_mem", "ufs_ice", "ufs_ice_hwkm";
+    interrupt-parent = <&gic>;
+    interrupts = <0 0x109 4>;
+    unixnu,adt-no-interrupts;
+    unixnu,adt-u64 = "diting,ufs-hc-base", "diting,ufs-hc-size", "diting,gcc-ufs-page",
+                     "diting,smmu-base", "diting,smmu-size";
+    unixnu,adt-u32 = "diting,smmu-stream-id", "diting,smmu-context-banks",
+                     "diting,smmu-match-groups", "diting,ufs-spi";
+    diting,ufs-hc-base = /bits/ 64 <0x1d84000>;
+    diting,ufs-hc-size = /bits/ 64 <0x3000>;
+    diting,gcc-ufs-page = /bits/ 64 <0x187000>;
+    diting,smmu-stream-id = <0xe0>;
+    diting,smmu-base = /bits/ 64 <0x15000000>;
+    diting,smmu-size = /bits/ 64 <0x100000>;
+    diting,smmu-context-banks = <78>;
+    diting,smmu-match-groups = <120>;
+    diting,ufs-spi = <265>;
+};
+
+/* PCIe0: QCA6490 Wi-Fi (17cb:1103). GPIOs from the live tree: wlan-en 80 (cnss), PERST 94,
+   CLKREQ 95, WAKE 96. The PHY sequence is the live qcom,phy-sequence, unchanged. */
+&pcie0 {
+    status = "okay";
+    wlan-enable-gpios = <&tlmm 80 0>; reset-gpios = <&tlmm 94 1>;
+    clkreq-gpios = <&tlmm 95 1>; wake-gpios = <&tlmm 96 1>; xo-clk-gpios = <&tlmm 204 0>;
+    qcom,ep-latency = <10>; qcom,aux-clk-freq = <20>;
+    qcom,phy-status-offset = <0x214>; qcom,phy-status-bit = <6>;
+    qcom,phy-power-down-offset = <0x240>;
+    max-clock-frequency-hz = <0 0 0 19200000 0 0 0 0 0 0 0 100000000 0 0 0>;
+    qcom,phy-sequence = <
+        0x240 0x3 0x0
+        0xc0 0x1 0x0
+        0xcc 0x31 0x0
+        0xd0 0x1 0x0
+        0x60 0xff 0x0
+        0x64 0x6 0x0
+        0x0 0x4c 0x0
+        0x4 0x6 0x0
+        0xe0 0x90 0x0
+        0xe4 0x82 0x0
+        0xf4 0x7 0x0
+        0x70 0x2 0x0
+        0x10 0x2 0x0
+        0x74 0x16 0x0
+        0x14 0x16 0x0
+        0x78 0x36 0x0
+        0x18 0x36 0x0
+        0x110 0x8 0x0
+        0xbc 0xe 0x0
+        0x120 0x42 0x0
+        0x80 0xa 0x0
+        0x84 0x1a 0x0
+        0x20 0x14 0x0
+        0x24 0x34 0x0
+        0x88 0x82 0x0
+        0x28 0x68 0x0
+        0x90 0xab 0x0
+        0x94 0xea 0x0
+        0x98 0x2 0x0
+        0x30 0xab 0x0
+        0x34 0xaa 0x0
+        0x38 0x2 0x0
+        0x140 0x14 0x0
+        0x164 0x34 0x0
+        0x3c 0x1 0x0
+        0x1c 0x4 0x0
+        0x174 0x16 0x0
+        0x1bc 0xf 0x0
+        0x170 0xa0 0x0
+        0x11a4 0x38 0x0
+        0x10dc 0x11 0x0
+        0x1160 0xbf 0x0
+        0x1164 0xbf 0x0
+        0x1168 0xb7 0x0
+        0x116c 0xea 0x0
+        0x115c 0x3f 0x0
+        0x1174 0x5c 0x0
+        0x1178 0x9c 0x0
+        0x117c 0x1a 0x0
+        0x1180 0x89 0x0
+        0x1170 0xdc 0x0
+        0x1188 0x94 0x0
+        0x118c 0x5b 0x0
+        0x1190 0x1a 0x0
+        0x1194 0x89 0x0
+        0x10cc 0xf0 0x0
+        0x1008 0x9 0x0
+        0x1014 0x5 0x0
+        0x104c 0x8 0x0
+        0x1050 0x8 0x0
+        0x10d8 0xf 0x0
+        0x1118 0x1c 0x0
+        0x10f8 0x7 0x0
+        0x11f8 0x8 0x0
+        0xe84 0x15 0x0
+        0xe90 0x3f 0x0
+        0xee4 0x2 0x0
+        0xe40 0x6 0x0
+        0xe3c 0x18 0x0
+        0x2dc 0x5 0x0
+        0x388 0x77 0x0
+        0x398 0xb 0x0
+        0x3e0 0xf 0x0
+        0x60c 0x1d 0x0
+        0x614 0x7 0x0
+        0x620 0xc1 0x0
+        0x694 0x0 0x0
+        0x3d0 0x8c 0x0
+        0x1424 0x1 0x0
+        0x1428 0x1 0x0
+        0x200 0x0 0x0
+        0x244 0x3 0x0
+    >;
+};

@@ -1,0 +1,25 @@
+--- a/crates/metal2vulkan/src/device/driver_facts.rs
++++ b/crates/metal2vulkan/src/device/driver_facts.rs
+@@ -584,6 +584,9 @@
+ /// NVIDIA's `vendorID`.
+ const NVIDIA_VENDOR_ID: u32 = 0x10de;
+ 
++/// Qualcomm's `vendorID` (Adreno, under Turnip and Qualcomm's own driver).
++const QUALCOMM_VENDOR_ID: u32 = 0x5143;
++
+ /// The `deviceID` of the GeForce RTX 3090.
+ pub(crate) const NVIDIA_RTX_3090: u32 = 0x2204;
+ 
+@@ -2089,6 +2092,12 @@
+         DriverId::INTEL_OPEN_SOURCE_MESA,
+         (INTEL_VENDOR_ID, INTEL_IRIS_XE_RPL_P),
+     ),
++    Measured {
++        fact: DriverFact::DontCareStoreIsOneOfMetals,
++        driver: DriverId::MESA_TURNIP,
++        vendor: Some(QUALCOMM_VENDOR_ID),
++        device: None,
++    },
+     mesa_on(
+         DriverFact::ColorBlockDecodeIsMetals,
+         DriverId::MESA_RADV,

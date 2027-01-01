@@ -1,0 +1,124 @@
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -3876,78 +3876,106 @@
+ 	static int enabled = -1;
+ 	if (enabled < 0) {
+ 		uint32_t value = 0;
+ 		enabled = PE_parse_boot_argn("owner-dataprotect", &value, sizeof(value)) && value == 1;
+ 	}
+ 	mount_t mp = vnode_mount(vp);
+ 	return enabled && mp != NULL && !(vfs_flags(mp) & MNT_CPROTECT) && !vfs_isrdonly(mp) &&
+ 	       (vnode_isreg(vp) || vnode_isdir(vp));
+ }
+ 
+-static void
+-native_dataprotect_getattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++#define NATIVE_DATAPROTECT_INHERITED 0x100
++
++/* The class kept with a file or folder, 0 for none. */
++static uint32_t
++native_dataprotect_kept(vnode_t vp, vfs_context_t ctx)
+ {
+ 	uint32_t class = 0;
+ 	size_t size = sizeof(class);
+ 	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
+ 	if (uio == NULL) {
+-		return;
++		return 0;
+ 	}
+ 	uio_addiov(uio, CAST_USER_ADDR_T(&class), sizeof(class));
+-	if (vn_getxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, &size, XATTR_NOSECURITY, ctx) != 0 || class == 0 || class > 7) {
+-		class = NATIVE_DATAPROTECT_CLASS_D;
++	if (vn_getxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, &size, XATTR_NOSECURITY, ctx) != 0 || class > 7) {
++		class = 0;
+ 	}
+ 	uio_free(uio);
+-	vap->va_dataprotect_class = class;
+-	VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
++	return class;
+ }
+ 
+-/* Keeps the class asked for and takes it out of what the file system is asked to set (which would only drop it). */
+-static void
+-native_dataprotect_setattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++static int
++native_dataprotect_keep(vnode_t vp, uint32_t class, vfs_context_t ctx)
+ {
+-	uint32_t class = vap->va_dataprotect_class;
+ 	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_WRITE);
+ 	if (uio == NULL) {
+-		return;
++		return ENOMEM;
+ 	}
+ 	uio_addiov(uio, CAST_USER_ADDR_T(&class), sizeof(class));
+-	if (vn_setxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, XATTR_NOSECURITY, ctx) == 0) {
++	int error = vn_setxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, XATTR_NOSECURITY, ctx);
++	uio_free(uio);
++	return error;
++}
++
++static void
++native_dataprotect_getattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	uint32_t class = native_dataprotect_kept(vp, ctx);
++	vap->va_dataprotect_class = class != 0 ? class : NATIVE_DATAPROTECT_CLASS_D;
++	VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
++}
++
++/* Keeps the class asked for and takes it out of what the file system is asked to set (which would only drop it). */
++static void
++native_dataprotect_setattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	if (native_dataprotect_keep(vp, vap->va_dataprotect_class, ctx) == 0) {
+ 		VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
+ 		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
+ 	}
+-	uio_free(uio);
+ }
+ 
+ /*
+  * The same for a class given when a file or folder is made. APFS refuses A, B and "when user inactive" (1, 2, 6) on such a
+  * volume with ENOTSUP, so an app saving with NSFileProtectionComplete could not save at all. Make it without the class
+  * and keep the class next to it, as when it is set later.
+  */
+ static uint32_t
+ native_dataprotect_create_begin(vnode_t dvp, struct vnode_attr *vap)
+ {
+ 	uint32_t class = vap != NULL && VATTR_IS_ACTIVE(vap, va_dataprotect_class) ? vap->va_dataprotect_class : 0;
+-	if ((class != 1 && class != 2 && class != 6) || !native_dataprotect_emulated(dvp)) {
++	if (vap == NULL || class == NATIVE_DATAPROTECT_CLASS_D || class > 7 || !native_dataprotect_emulated(dvp)) {
+ 		return 0;
+ 	}
++	if (class == 0) {
++		/* As on an iPhone: a file or folder made without a class gets that of its folder (spotlightknowledged.updater checks it). */
++		class = native_dataprotect_kept(dvp, vfs_context_kernel());
++		return class == 0 || class == NATIVE_DATAPROTECT_CLASS_D ? 0 : class | NATIVE_DATAPROTECT_INHERITED;
++	}
+ 	VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
+ 	return class;
+ }
+ 
+ /* vp: what was made, NULLVP if nothing was. */
+ static void
+ native_dataprotect_create_end(uint32_t class, vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
+ {
+ 	if (class == 0) {
+ 		return;
+ 	}
++	if (class & NATIVE_DATAPROTECT_INHERITED) {
++		/* The caller asked for no class, so its request stays as it was. */
++		if (vp != NULLVP && (vnode_isreg(vp) || vnode_isdir(vp))) {
++			native_dataprotect_keep(vp, class & ~NATIVE_DATAPROTECT_INHERITED, vfs_context_kernel());
++		}
++		return;
++	}
+ 	vap->va_dataprotect_class = class;
+ 	VATTR_SET_ACTIVE(vap, va_dataprotect_class);
+ 	if (vp != NULLVP) {
+ 		native_dataprotect_setattr(vp, vap, ctx);
+ 	}
+ }
+ 
+ #if 0
+ /*
+ *#

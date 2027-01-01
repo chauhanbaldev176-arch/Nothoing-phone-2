@@ -1,0 +1,44 @@
+iOS was told that these cores have no AES, PMULL, SHA1 and SHA256 instructions (they do: phone-facts/cpuinfo.txt), so programs that ask
+used slow code for TLS and hashing. Read from the CPU instead of from Apple's board list.
+
+From UniXNU ccd2dc1, patches/xnu-12377/arm64-commpage-crypto-from-isar0.patch, unchanged. BSD-2-Clause-Patent; the changed file is
+APSL-2.0.
+
+diff --git a/osfmk/arm/commpage/commpage.c b/osfmk/arm/commpage/commpage.c
+index 1f672e9..3ff87b4 100644
+--- a/osfmk/arm/commpage/commpage.c
++++ b/osfmk/arm/commpage/commpage.c
+@@ -454,6 +454,33 @@ commpage_init_arm_optional_features_isar0(uint64_t *commpage_bits)
+ 	gARM_FEAT_AES = 1;
+ 	gARM_FEAT_SHA256 = 1;
+ 	bits |= kHasARMv8Crypto;
++#else
++	/*
++	 * Generic ARM64 configs leave __ARM_V8_CRYPTO_EXTENSIONS__ undefined;
++	 * probe EL0-visible crypto extensions dynamically from ID_AA64ISAR0_EL1.
++	 */
++	{
++		uint64_t aes = isar0 & ID_AA64ISAR0_EL1_AES_MASK;
++		bool has_aes = aes >= ID_AA64ISAR0_EL1_AES_EN;
++		bool has_pmull = aes >= ID_AA64ISAR0_EL1_AES_PMULL_EN;
++		bool has_sha1 = (isar0 & ID_AA64ISAR0_EL1_SHA1_MASK) >= ID_AA64ISAR0_EL1_SHA1_EN;
++		bool has_sha256 = (isar0 & ID_AA64ISAR0_EL1_SHA2_MASK) >= ID_AA64ISAR0_EL1_SHA2_EN;
++		if (has_aes) {
++			gARM_FEAT_AES = 1;
++		}
++		if (has_pmull) {
++			gARM_FEAT_PMULL = 1;
++		}
++		if (has_sha1) {
++			gARM_FEAT_SHA1 = 1;
++		}
++		if (has_sha256) {
++			gARM_FEAT_SHA256 = 1;
++		}
++		if (has_aes && has_pmull && has_sha1 && has_sha256) {
++			bits |= kHasARMv8Crypto;
++		}
++	}
+ #endif /* __ARM_V8_CRYPTO_EXTENSIONS__ */
+ 
+ 	*commpage_bits |= bits;

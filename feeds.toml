@@ -1,0 +1,12 @@
+# Shared board-level sources for Diting (SM8475).
+# OS-specific Apple open source pins live in each os-profiles/<profile>/profile.toml
+# (default: os-profiles/ios-27.2.1-24B156/profile.toml; legacy: os-profiles/ipados-18.7.10-22H374/profile.toml)
+# so device feeds.toml does not overwrite the selected OS profile's source pins.
+
+# SM8475 public source is pinned independently within this repository.
+[[source]]
+name = "sm8475"
+kind = "soc"
+git = "https://github.com/Chengdong-Yu/UniXNU-pong.git"
+path = "migration/format2/soc-seed"
+commit = "f62243e56a30472deed9112631b2480ab461df3e"

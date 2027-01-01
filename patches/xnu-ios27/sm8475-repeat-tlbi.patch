@@ -1,0 +1,15 @@
+--- a/osfmk/arm64/tlb.h
++++ b/osfmk/arm64/tlb.h
+@@ -55,6 +55,12 @@
+ 	asm volatile ("dsb ishnxs":::"memory");
+ #else
+ 	__builtin_arm_dsb(DSB_ISH);
++#if !defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE
++	/* SM8475 Cortex-A710/X2, CVE-2025-10263: one broadcast TLBI + DSB may finish early, so
++	 * repeat it. Same sequence as Linux ARM64_WORKAROUND_REPEAT_TLBI_SYNC. */
++	asm volatile ("tlbi vale1is, xzr":::"memory");
++	__builtin_arm_dsb(DSB_ISH);
++#endif
+ #endif /* HAS_FEAT_XS */
+ 	__builtin_arm_isb(ISB_SY);
+ }

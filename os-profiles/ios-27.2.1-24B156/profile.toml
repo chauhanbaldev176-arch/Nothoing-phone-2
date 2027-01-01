@@ -1,0 +1,256 @@
+[os]
+name = "ios-27.2.1-24B156"
+arch = "arm64e"
+# Apple has not published the source of the restore's xnu-13432.42.3.
+# This is the actual public source kernel, with the upstream compatibility series.
+darwin = "25.5.0"
+xnu_version = "12377.121.6"
+xnu_revision = "ac9718fb1af618d5ce8678d0dc6e8a58f252216f"
+driverkit_tag = "xnu-12377.121.6"
+trustcache_tag = "xnu-8796.101.5"
+ios_version = "27.2"
+abi = []
+
+[ipsw]
+url = "https://updates.cdn-apple.com/2026FallFCS/5cf23110-0e1e-4f62-aef3-746ff41c71f4/iPhone18,2_27.2.1_24B156_Restore.ipsw"
+product = "iPhone18,2"
+version = "27.2.1"
+build = "24B156"
+device_class = "v54ap"
+variant = "Customer Erase Install (IPSW)"
+chip_id = 0x8150
+board_id = 0x0e
+fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+
+[kernel.prelink]
+tool = "kits/XnuPrelink/emit_prelink.py"
+kernel = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped"  # sealed; .noctf fails the corecrypto POST
+# A fileset is placed by its segment map; the Darwin24 static slide is inapplicable.
+slide = "0"
+# 24B156 AMFI wrapper calling _initializeAppleMobileFileIntegrity (0xfffffe000927ac78) and returning 0.
+early_security_init = "com.apple.driver.AppleMobileFileIntegrity=0xfffffe000927b430"
+extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--fileset-no-reference-order"]
+roots = [
+  "com.apple.kec.corecrypto", "com.apple.filesystems.apfs",
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.driver.AppleMobileFileIntegrity", "com.apple.security.AppleImage4",
+  "com.apple.kext.CoreTrust", "com.apple.security.sandbox",
+  "com.apple.iokit.IOStorageFamily", "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOCryptoAcceleratorFamily",
+  "com.apple.iokit.IOGPUFamily", "com.apple.iokit.IOSurface",
+  "com.apple.iokit.IOMobileGraphicsFamily", "com.apple.iokit.IOAudio2Family",
+  "com.apple.iokit.IOReportFamily",
+  "com.apple.filesystems.lifs",  # kernel half of FSKit (KPI only): without it fskitd exits at start and launchd starts it again every 10 s
+]
+
+[adt.root.string]
+model = "iPhone18,2"
+target-type = "V54"
+compatible = "V54AP"
+
+[adt.chosen.string]
+osenvironment = "main"
+crypto-hash-method = "sha2-384"
+
+[adt.chosen.u32]
+board-id = 14
+security-domain = 1
+kernel-ctrr-to-be-enabled = 0
+certificate-production-status = 0
+effective-production-status-ap = 0
+certificate-security-mode = 1
+effective-security-mode-sep = 1
+amfi-only-platform-code = 1
+
+[adt.product.string]
+product-name = "iPhone 17 Pro Max"
+product-description = "iPhone 17 Pro Max"
+artwork-device-idiom = "phone"
+artwork-display-gamut = "sRGB"
+app-macho-architecture = "arm64e"
+partition-style = "iOS"
+
+[adt.product.u32]
+# The iPhone's own value: UniqueDeviceID is ChipID-ECID. Without it MobileGestalt takes the old recipe, which with a baseband needs the IMEI and
+# asks CommCenter for it, even from inside CommCenter: it waited for itself and SpringBoard for it (Apple logo, 2026-12-26).
+udid-version = 2
+artwork-device-subtype = 2868
+artwork-scale-factor = 3
+island-notch-location = 144
+thin-bezel = 1
+oled-display = 1
+dictation = 1
+offline-dictation = 1
+
+[adt.defaults.u32]
+vmm-present = 1
+sleep-disabled = 1
+"kern.maxvnodes" = 78848
+
+[adt.buttons.u32]
+home-button-type = 2
+
+# Only with pong_bt=3: <file>,<offset>,<original>,<replacement>, changed in memory by the kernel after a page's signature
+# was checked, and only where the original bytes match. The file is 24B156's bluetoothd (drivers/PongBluetooth/README.md).
+[bluetooth]
+text_fixups = [
+  "bluetoothd,576850,00614539,00008052",  # isVM: false; vmm-present makes it skip the chip's start
+  "bluetoothd,51931c,a0020034,1f2003d5",  # no chip known for this device type: take the fallback anyway
+  "bluetoothd,519330,41fa8052,81028052",  # and make it type 20, a Broadcom one, instead of 2002
+  "bluetoothd,4dd7c0,7f2303d5ff4304d1,00008052c0035fd6",  # runBlueTool: done; our kernel has started the chip
+]
+
+# The torch button (Control Center, lock screen). iOS asks its camera service, which we keep off; in memory CMCapture's FigFlashlightRemote tells
+# our kernel the brightness instead (patches/xnu-ios27/pong-torch.patch) and the LED driver lights it. The files on the disk stay as they are.
+[flashlight]
+text_fixups = [
+  "dyld_shared_cache_arm64e.13,4d4180,e8430191ff2305a9a91e00f0207146fd,38008052570000b4f802003956000014",  # start: the torch is there, without asking the camera service (we keep it off)
+  "dyld_shared_cache_arm64e.13,4d3e44,7f2303d5e923bc6df65701a9f44f02a9,701680d2e009aa520100261e011000d4",  # setLevel: kdebug_trace64(PONG_TORCH_CODE, level),
+  "dyld_shared_cache_arm64e.13,4d3e54,fd7b03a9fdc30091,00008052c0035fd6",  # done
+  "dyld_shared_cache_arm64e.13,3777cc,02468e52e20eae72,00e4002f9d710514",  # powerOff: setLevel 0
+  "dyld_shared_cache_arm64e.13,4d3d5c,7f2303d5ffc300d1,20008052c0035fd6",  # isAvailable: yes
+  "dyld_shared_cache_arm64e.13,4d3dc8,7f2303d5ffc300d1,00008052c0035fd6",  # isOverheated: no; the LED driver watches that itself
+  "dyld_shared_cache_arm64e.13,4d4010,7f2303d5ffc300d1,00e4002fc0035fd6",  # beamWidth: 0
+  "dyld_shared_cache_arm64e.13,4d3f60,7f2303d5e923bc6d,00008052c0035fd6",  # setBeamWidth: one width, done
+  "dyld_shared_cache_arm64e.13,4d3b24,7f2303d5f657bda9f44f01a9fd7b02a9,430000b47f0000f900008052c0035fd6",  # every other message (powerOn): done, no answer
+  "dyld_shared_cache_arm64e.13,4d3ef4,7f2303d5ffc300d1,00102e1ec0035fd6",  # level: the brightest, only asked after setting that
+]
+
+# A call's mute button. iOS's sound server tells its own voice chip driver, which this phone does not have; in memory MediaExperience's
+# vaemSetUplinkMuteOnDevice also tells our kernel, and the call's sound code switches the microphone. The files on the disk stay as they are.
+[call_mute]
+text_fixups = [
+  "dyld_shared_cache_arm64e.11,6a5f288,325ff897e8040034ff3300b9ffbf0039,c009aa52e103132a701680d2011000d4",  # vaemSetUplinkMuteOnDevice -> kdebug_trace64(PONG_MUTE_CODE, mute)
+  "dyld_shared_cache_arm64e.11,6a5f298,6287f897,24000014",  # then on to the rest without the log line that stood here
+  "dyld_shared_cache_arm64e.11,6965de4,7363fc97e05700b9a0060034f50300aa,e14740b9c009aa52701680d2011000d4",  # vaemSetFullMute -> kdebug_trace64(PONG_MUTE_CODE, [sp,#68])
+  "dyld_shared_cache_arm64e.11,6965df4,ff4300b9,33000014",  # jump straight to success epilogue at 0x6965ec0
+  # the Mute button's own way (calls-87): AudioToolboxServerSetTelephonyMutes, whose log line stood here -> kdebug_trace64(PONG_MUTE_CODE, uplink)
+  "dyld_shared_cache_arm64e.13,2051918,48021d90083543f9880000b4150140f9,c8924db901010012c009aa52901680d2",
+  "dyld_shared_cache_arm64e.13,2051928,950000b5,011000d4",
+]
+
+# GPS from the phone's own modem, and compass and motion without Apple's motion chip. gpsd loads our library (tools/gnss) for its receiver.
+# locationd's words are xiongnemo/hakios-alioth27's (components/location/inject_locationd_gnss.c, MIT); every one is the same in this build.
+[location]
+text_fixups = [
+  "gpsd,1b12f2,2f7573722f6c69622f6c696266697265,2f53797374656d2f4372797074657865",  # the receiver library of the model we present (libfire7):
+  "gpsd,1b1302,372e64796c6962,732f4170702f67",  # ours instead, tools/gnss
+  "gpsd,14a654,08a58a529f02086b,da0000149f02086b",  # any model is type 107, whose library is libfire7: else "Disabled,exiting" (calls-27)
+  "dyld_shared_cache_arm64e.42,492c660,7f2303d5fc6fbaa9,20008052c0035fd6",  # CoreGPS.isAvailable: yes, so locationd talks to gpsd the way gpsd listens
+  "locationd,578cc,bf0216eb00030054,a00300b41f2003d5",  # a client that is already gone has no path: do not read it
+  "locationd,1746fc8,28010037,09000014",  # a fix without Apple's raw measurements is not a fake one
+  # Native AOP SPU {0xff0c, 0x08} (OneiOS spu_dm_v2) drives stock CLCompass7 directly with zero locationd compass patches.
+  "locationd,11ea958,00282037,03000014",  # the same for motion from accelerometer and gyroscope
+  "locationd,11ea9b8,00112837,1f2003d5",  # and with the compass
+  "locationd,11eaaa4,00114837,1f2003d5",  # the gyroscope alone, in its three places
+  "locationd,11eb224,80044837,1f2003d5",  # second
+  "locationd,11e9bf0,80024837,1f2003d5",  # third
+  "locationd,4a7af4,68008052e81300f960c240f9080040f9,63008052e31300f960c240f9000500b4",  # no driver for that chip: do not call through it
+  "locationd,4a7b04,085140f9e2b70091e4b70091e5830091,080040f9085140f9e2b70091e4b70091",  # continued
+  "locationd,4a7b14,0104805263008052,e583009101048052",  # continued
+  # the hardware list of the model we present has no GPS entry (bit 3), so locationd never made its GPS provider: five tests of it
+  "locationd,e69c80,4a4fc89780001836,4a4fc8971f2003d5",  # is there GPS at all: "GpsProvider not available" (calls-24)
+  "locationd,84e4bc,3bbde097e0031836,3bbde0971f2003d5",  # the same question
+  "locationd,c5a320,a28dd097000b1836,a28dd0971f2003d5",  # and again
+  "locationd,eb3260,d229c79760001836,d229c7971f2003d5",  # and again
+  "locationd,ee1444,5971c697e0041836,5971c6971f2003d5",  # and again
+  "locationd,18809c,7f2303d5fd7bbfa9,20008052c0035fd6",  # is our model one whose receiver is behind gpsd: yes ("Constructing CLGnssUnknownDevice", calls-26)
+  # AONSense: do not ask again at once when its service is gone. We keep aonsensed off (no such chip), and locationd asked it without a pause:
+  # one core busy for good and every question about the position unanswered, so Maps froze (calls-23).
+  "dyld_shared_cache_arm64e.42,4a4bb30,e0031baae1031caa940a0094e957ca94,e0031baae1031caa1f2003d5e957ca94",
+]
+
+# iOS's sound and vibration libraries carry the iPhone's clock (24 MHz) as a number of their own; this chip's runs at 19.2 MHz. With 24 the
+# engine asks for 50 ms of real-time work as 62.5 ms, which the kernel refuses, and sound with 4096-frame blocks (video) never starts.
+# UniXNU_marble does the same for three of them (package/runtime/MarbleUiPolicy27.c); these are all that have it.
+[sound_clock]
+text_fixups = [
+  "dyld_shared_cache_arm64e.38,3aa82f8,0000000060e37641,00000000804f7241",  # CoreAudio: ticks a second
+  "dyld_shared_cache_arm64e.38,3aa84b8,1292f2809f5e663e,96362f6147f66b3e",  # CoreAudio: seconds a tick
+  "dyld_shared_cache_arm64e.07,6dc5ef0,0000000060e37641,00000000804f7241",  # AudioToolboxCore: ticks a second
+  "dyld_shared_cache_arm64e.07,6dc62f0,1292f2809f5e663e,96362f6147f66b3e",  # AudioToolboxCore: seconds a tick
+  "dyld_shared_cache_arm64e.13,2151a20,0000000060e37641,00000000804f7241",  # AudioToolbox: ticks a second
+  "dyld_shared_cache_arm64e.13,2151b70,1292f2809f5e663e,96362f6147f66b3e",  # AudioToolbox: seconds a tick
+  "dyld_shared_cache_arm64e.17,e60f90,0000000060e37641,00000000804f7241",  # AVFAudio: ticks a second
+  "dyld_shared_cache_arm64e.17,e60f88,1292f2809f5e663e,96362f6147f66b3e",  # AVFAudio: seconds a tick
+  "dyld_shared_cache_arm64e.28,6aefdd0,0000000060e37641,00000000804f7241",  # libAudioDSP: ticks a second
+  "dyld_shared_cache_arm64e.28,6aef170,1292f2809f5e663e,96362f6147f66b3e",  # libAudioDSP: seconds a tick
+  "dyld_shared_cache_arm64e.28,6c822e8,0000000060e37641,00000000804f7241",  # AudioDSPGraph: ticks a second
+  "dyld_shared_cache_arm64e.36,6128fe8,0000000060e37641,00000000804f7241",  # libEmbeddedSystemAUs: ticks a second
+  "dyld_shared_cache_arm64e.36,61294a8,1292f2809f5e663e,96362f6147f66b3e",  # libEmbeddedSystemAUs: seconds a tick
+  "dyld_shared_cache_arm64e.38,3e31b98,0000000060e37641,00000000804f7241",  # VoiceProcessor: ticks a second
+  "dyld_shared_cache_arm64e.38,3e318f8,1292f2809f5e663e,96362f6147f66b3e",  # VoiceProcessor: seconds a tick
+  "dyld_shared_cache_arm64e.73,120fcd8,0000000060e37641,00000000804f7241",  # caulk: ticks a second
+  "dyld_shared_cache_arm64e.30,5773500,0000000060e37641,00000000804f7241",  # PHASE: ticks a second
+  "dyld_shared_cache_arm64e.30,57734b0,1292f2809f5e663e,96362f6147f66b3e",  # PHASE: seconds a tick
+  "dyld_shared_cache_arm64e.38,3f06ec0,1292f2809f5e663e,96362f6147f66b3e",  # CoreHaptics: seconds a tick
+  "dyld_shared_cache_arm64e.73,6e93320,1292f2809f5e663e,96362f6147f66b3e",  # libAudioDSPCore: seconds a tick
+]
+
+# iOS draws its frames in 8 bits a channel, as OneiOS's do. `vmm-present` made QuartzCore take the phone for a virtual machine and draw in half float,
+# twice the memory traffic. Only framebuffer_pixel_format is changed: about 40 other places read the same answer and must keep it.
+# Boot argument pong_fb8=0 brings half float back.
+[screen]
+text_fixups = [
+  "dyld_shared_cache_arm64e.01,3f4d0e0,0805433908060037,0805433913000014",  # virtual machine or not: 'BGRA'
+]
+
+[userdata]
+windows = [{ name = "OS", component = "OS" }, { name = "SystemOS", component = "Cryptex1,SystemOS" }]
+
+[root]
+# Measured from the matching decrypted 24B156 APFS superblocks.
+os_volume_uuid = "2913A3C9-CACD-44DB-A47E-90F19C3610A5"
+systemos_volume_uuid = "C78313FC-73C7-461D-A8A7-D3273E1B2B7B"
+
+[payload.adt]
+root_match_volume_uuid = "2913A3C9-CACD-44DB-A47E-90F19C3610A5"
+
+[[source]]
+name = "DitingPlatformHelpers"
+kind = "refer"
+git = "https://github.com/UniXNU/UniXNU-sheng.git"
+ref = "main"
+commit = "c8f92b208068eeaa4cd2b0f592671f04ee70076e"
+
+[[source]]
+name = "IOStorageFamily"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/IOStorageFamily.git"
+ref = "IOStorageFamily-337.100.1"
+commit = "7edb88fbae296fb7c8ce2f64e115e116e566d51c"
+
+[[source]]
+name = "IOHIDFamily"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/IOHIDFamily.git"
+ref = "IOHIDFamily-2238.120.5"
+commit = "e31e90a24c27ad6cbe981650d12a1a4124065b03"
+
+[[source]]
+name = "libplatform"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/libplatform.git"
+ref = "libplatform-375.120.2"
+commit = "b7ed7cf5cf7dd12b98672435db2225a860f199d8"
+
+[[source]]
+name = "libdispatch"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/libdispatch.git"
+ref = "libdispatch-1542.100.32"
+commit = "701f4d1a24ae9c6863901bbbb22624b7d1b87321"
+
+[[source]]
+name = "AvailabilityVersions"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/AvailabilityVersions.git"
+ref = "AvailabilityVersions-157.2"
+commit = "149b1777f3e8c2133042d8e188f72e3adf6a7110"
+
+[[source]]
+name = "libpthread"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/libpthread.git"
+ref = "libpthread-539.100.4"
+commit = "1f4f5265b319111142f1bf3a27d4484ef5a98314"

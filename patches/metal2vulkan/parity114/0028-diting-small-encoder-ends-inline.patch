@@ -1,0 +1,18 @@
+--- a/crates/metal2vulkan-runtime/src/render/deferral.rs
++++ b/crates/metal2vulkan-runtime/src/render/deferral.rs
+@@ -860,7 +860,14 @@
+             state.checking && state.checks.as_ref().is_some_and(|c| !c.ends_at_call())
+         };
+         let shared = logged.device.shared();
+-        let hands = checked && !shared.rebinds.any_detached_now() && !exit_guard::closed();
++        // An encoder with less than a batch of calls has nothing lowered yet, and the next encoder waits
++        // for this end at once: handing it over only adds a thread wake-up.
++        static INLINE_SMALL_ENDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        let small = (self.next as usize) < BATCH_CALLS
++            && *INLINE_SMALL_ENDS
++                .get_or_init(|| std::env::var_os("METAL2VULKAN_INLINE_SMALL_ENDS").is_some());
++        let hands =
++            checked && !small && !shared.rebinds.any_detached_now() && !exit_guard::closed();
+         let handing = (held.as_ref().zip(worker)).filter(|_| hands);
+         if let Some((command_buffer, worker)) = handing {
+             // Room for the end among those in flight, without the slot's lock, which the thread

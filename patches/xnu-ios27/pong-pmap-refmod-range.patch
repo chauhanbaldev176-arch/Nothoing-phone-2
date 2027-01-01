@@ -1,0 +1,103 @@
+Batch pmap_clear_refmod_range_options TLB flushes on SM8475 (adapted from NamiOS GPU-23).
+Doubly effective on SM8475 because sm8475-repeat-tlbi.patch doubles every broadcast TLBI + DSB ISH.
+Toggleable at runtime via kern.pong_pmap_refmod_range (default 1).
+
+--- a/bsd/kern/kern_sysctl.c
++++ b/bsd/kern/kern_sysctl.c
+@@ -2491,6 +2491,12 @@
+ SYSCTL_COMPAT_INT(_kern, OID_AUTO, free_vnodes,
+     CTLFLAG_RD | CTLFLAG_LOCKED,
+     &freevnodes, 0, "");
++#if (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE) && !__ARM_RANGE_TLBI__
++extern int pong_pmap_refmod_range;
++SYSCTL_INT(_kern, OID_AUTO, pong_pmap_refmod_range,
++    CTLFLAG_RW | CTLFLAG_LOCKED,
++    &pong_pmap_refmod_range, 0, "Batch pmap_clear_refmod_range_options TLB flushes on SM8475");
++#endif
+ 
+ STATIC int
+ sysctl_maxvnodes(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -1138,7 +1138,7 @@
+ 	int options,
+ 	void *arg), PHYS_ATTRIBUTE_CLEAR_INDEX);
+ 
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE)
+ PMAP_SUPPORT_PROTOTYPES(
+ 	vm_map_address_t,
+ 	phys_attribute_clear_range, (pmap_t pmap,
+@@ -1146,7 +1146,7 @@
+ 	vm_map_address_t end,
+ 	unsigned int bits,
+ 	unsigned int options), PHYS_ATTRIBUTE_CLEAR_RANGE_INDEX);
+-#endif /* __ARM_RANGE_TLBI__ */
++#endif /* __ARM_RANGE_TLBI__ || !XNU_FILESET_REFERENCE */
+ 
+ 
+ PMAP_SUPPORT_PROTOTYPES(
+@@ -1436,9 +1436,9 @@
+ 	[PMAP_SIGN_USER_PTR] = pmap_sign_user_ptr_internal,
+ 	[PMAP_AUTH_USER_PTR] = pmap_auth_user_ptr_internal,
+ #endif /* HAS_APPLE_PAC */
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE)
+ 	[PHYS_ATTRIBUTE_CLEAR_RANGE_INDEX] = phys_attribute_clear_range_internal,
+-#endif /* __ARM_RANGE_TLBI__ */
++#endif /* __ARM_RANGE_TLBI__ || !XNU_FILESET_REFERENCE */
+ #if __has_feature(ptrauth_calls) && (defined(XNU_TARGET_OS_OSX) || (DEVELOPMENT || DEBUG))
+ 	[PMAP_DISABLE_USER_JOP_INDEX] = pmap_disable_user_jop_internal,
+ #endif /* __has_feature(ptrauth_calls) && (defined(XNU_TARGET_OS_OSX) || (DEVELOPMENT || DEBUG)) */
+@@ -7386,7 +7386,7 @@
+ 	phys_attribute_clear_with_flush_range(pn, bits, options, arg, NULL);
+ }
+ 
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE)
+ MARK_AS_PMAP_TEXT static vm_map_address_t
+ phys_attribute_clear_twig_internal(
+ 	pmap_t pmap,
+@@ -7514,7 +7514,7 @@
+ 
+ 	PMAP_TRACE(3, PMAP_CODE(PMAP__ATTRIBUTE_CLEAR_RANGE) | DBG_FUNC_END);
+ }
+-#endif /* __ARM_RANGE_TLBI__ */
++#endif /* __ARM_RANGE_TLBI__ || !XNU_FILESET_REFERENCE */
+ 
+ static void
+ phys_attribute_clear(
+@@ -7712,6 +7712,10 @@
+  * If this function returns false, the operation is not supported and
+  * nothing has been modified in the pmap.
+  */
++#if (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE) && !__ARM_RANGE_TLBI__
++int pong_pmap_refmod_range = 1;
++#endif
++
+ bool
+ pmap_clear_refmod_range_options(
+ 	pmap_t pmap __unused,
+@@ -7720,12 +7724,20 @@
+ 	unsigned int mask __unused,
+ 	unsigned int options __unused)
+ {
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE)
++#if (!defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE) && !__ARM_RANGE_TLBI__
++	if (!pong_pmap_refmod_range) {
++		return false;
++	}
++#endif
++	if (pmap == PMAP_NULL || end <= start) {
++		return false;
++	}
+ 	unsigned int    bits;
+ 	bits = pmap_clear_refmod_mask_to_modified_bits(mask);
+ 	phys_attribute_clear_range(pmap, start, end, bits, options);
+ 	return true;
+-#else /* __ARM_RANGE_TLBI__ */
++#else /* __ARM_RANGE_TLBI__ || !XNU_FILESET_REFERENCE */
+ #pragma unused(pmap, start, end, mask, options)
+ 	/*
+ 	 * This operation allows the VM to bulk modify refmod bits on a virtually

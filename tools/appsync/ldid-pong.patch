@@ -1,0 +1,43 @@
+--- a/ldid.cpp
++++ b/ldid.cpp
+@@ -2541,7 +2541,9 @@
+                 baton.entitlements_.assign(data, size);
+             }));
+ 
+-        if (!baton.entitlements_.empty() || !entitlements.empty()) {
++        // pong: iOS's installer refuses an app without an application-identifier, and the keychain needs it too.
++        const bool app(!signer && mach_header.Swap(mach_header->filetype) == MH_EXECUTE);
++        if (!baton.entitlements_.empty() || !entitlements.empty() || app) {
+             auto combined(plist(baton.entitlements_));
+             _scope({ plist_free(combined); });
+             if (plist_get_node_type(combined) != PLIST_DICT) {
+@@ -2570,6 +2572,9 @@
+                 plist_dict_set_item(combined, key, plist_copy(value));
+             }
+ 
++            if (app && plist_dict_get_item(combined, "application-identifier") == NULL)
++                plist_dict_set_item(combined, "application-identifier", plist_new_string(identifier.c_str()));
++
+             baton.derformat_ = der(combined);
+ 
+             char *xml(NULL);
+@@ -2611,6 +2616,8 @@
+             alloc += sizeof(struct BlobIndex);
+             alloc += sizeof(struct Blob);
+             alloc += certificate;
++        } else {
++            alloc += sizeof(struct BlobIndex) + sizeof(struct Blob);
+         }
+ 
+         return alloc;
+@@ -2804,6 +2811,10 @@
+ 
+             const auto &save(insert(blobs, CSSLOT_SIGNATURESLOT, CSMAGIC_BLOBWRAPPER, data));
+             _assert(save.size() <= certificate);
++        } else {
++            // pong: like Apple's codesign, an empty certificate blob; without one iOS 27 answers "not signed" (-67062).
++            std::stringbuf none;
++            insert(blobs, CSSLOT_SIGNATURESLOT, CSMAGIC_BLOBWRAPPER, none);
+         }
+ 
+         return put(output, CSMAGIC_EMBEDDED_SIGNATURE, blobs);

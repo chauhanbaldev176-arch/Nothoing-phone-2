@@ -1,0 +1,86 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10281,7 +10281,7 @@
+ 				int dis_wd = 0, lite_mode = 0;
+ 				PE_parse_boot_argn("disable-watchdogd", &dis_wd, sizeof(dis_wd));
+ 				PE_parse_boot_argn("lite", &lite_mode, sizeof(lite_mode));
+-				if (dis_wd == 1 || lite_mode == 1) {
++				if (dis_wd == 1 || lite_mode == 1 || lite_mode == 2) {
+ 					static char plist[4096];
+ 					plist[0] = 0;
+ 					strlcat(plist, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>", sizeof(plist));
+@@ -10312,6 +10312,74 @@
+ 							strlcat(plist, "</key><true/>", sizeof(plist));
+ 						}
+ 					}
++					if (lite_mode == 2) {
++						/* Off for good: what erases or replaces the system, and what has no hardware here. */
++						static const char *const off[] = {
++						    "com.apple.mobile.obliteration", "com.apple.softwareupdateservicesd",
++						    "com.apple.cameracaptured", "com.apple.securityresearchdeviceinit", "com.apple.prngseedd",
++						    /* No peer-to-peer Wi-Fi in the driver yet. */
++						    "com.apple.wifip2pd",
++						    /* It cannot run here and restarted every 10 s; locationd (Maps, Weather) waited for its answer for good. */
++						    "com.apple.fairplayd.H2",
++						    /* Paid video's key helper cannot run here either: 541 starts in 15 minutes (calls-19). */
++						    "com.apple.lskdd",
++						    /* No secure part for it: a start every 11 s. */
++						    "com.apple.aonsensed"
++						};
++						/* pong_quiet=MASK, 1: the big models (no Neural Engine here). 2: the services that apps, Settings and the App Library ask for;
++						 * with them off programs asked about 400 times in vain in calls-104. */
++						static const char *const models[] = {
++						    "com.apple.photoanalysisd", "com.apple.mediaanalysisd",
++						    "com.apple.visualintelligenced", "com.apple.intelligenceplatformd", "com.apple.siriinferenced"
++						};
++						static const char *const services[] = {
++						    "com.apple.mediastream.mstreamd", "com.apple.icloud.searchpartyd", "com.apple.findmy.findmybeaconingd",
++						    "com.apple.financed", "com.apple.ndoagent", "com.apple.biomesyncd", "com.apple.eyereliefd",
++						    "com.apple.coreduetd", "com.apple.PerfPowerServices", "com.apple.PerfPowerServicesExtended",
++						    "com.apple.perfpowermetricd", "com.apple.powerlogHelperd", "com.apple.siriknowledged",
++						    "com.apple.duetexpertd", "com.apple.ScreenTimeAgent", "com.apple.syncdefaultsd",
++						    "com.apple.healthappd", "com.apple.healthd", "com.apple.photos.ImageConversionService",
++						    "com.apple.suggestd", "com.apple.triald",
++						    /* Settings connects to the first when it opens (its search); the second was asked for 28 times in calls-106. */
++						    "com.apple.spotlightknowledged", "com.apple.modelcatalogd"
++						};
++						/* pong_off=MASK switches these off one by one, bit 0 first. */
++						static const char *const app_jobs[] = {
++						    "com.apple.CommCenter", "com.apple.identityservicesd", "com.apple.locationd",
++						    "com.apple.email.maild", "com.apple.passd", "com.apple.familycircled",
++						    "com.apple.fairplayd.A2", "com.apple.adid", "com.apple.amsengagementd",
++						    "com.apple.finhealthd"
++						};
++						uint32_t mask = 0; /* passd and finhealthd crashed (FinanceKit) only while financed was off; 0x210 switches both off */
++						int cell_ui = 0;
++						PE_parse_boot_argn("pong_off", &mask, sizeof(mask));
++						PE_parse_boot_argn("pong_cell_ui", &cell_ui, sizeof(cell_ui));
++						if (cell_ui != 1) {
++							mask |= 1; /* CommCenter would wait for a baseband that is not there */
++						}
++						for (unsigned ji = 0; ji < sizeof(off) / sizeof(off[0]); ++ji) {
++							strlcat(plist, "<key>", sizeof(plist));
++							strlcat(plist, off[ji], sizeof(plist));
++							strlcat(plist, "</key><true/>", sizeof(plist));
++						}
++						uint32_t quiet = 1;
++						PE_parse_boot_argn("pong_quiet", &quiet, sizeof(quiet));
++						for (unsigned ji = 0; ji < sizeof(models) / sizeof(models[0]); ++ji) {
++							strlcat(plist, "<key>", sizeof(plist));
++							strlcat(plist, models[ji], sizeof(plist));
++							strlcat(plist, (quiet & 1) ? "</key><true/>" : "</key><false/>", sizeof(plist));
++						}
++						for (unsigned ji = 0; ji < sizeof(services) / sizeof(services[0]); ++ji) {
++							strlcat(plist, "<key>", sizeof(plist));
++							strlcat(plist, services[ji], sizeof(plist));
++							strlcat(plist, (quiet & 2) ? "</key><true/>" : "</key><false/>", sizeof(plist));
++						}
++						for (unsigned ji = 0; ji < sizeof(app_jobs) / sizeof(app_jobs[0]); ++ji) {
++							strlcat(plist, "<key>", sizeof(plist));
++							strlcat(plist, app_jobs[ji], sizeof(plist));
++							strlcat(plist, (mask >> ji) & 1 ? "</key><true/>" : "</key><false/>", sizeof(plist));
++						}
++					}
+ 					strlcat(plist, "</dict></plist>\n", sizeof(plist));
+ 					(void)diting_ios27_mkdir_parents(p, scratch, "/private/var/db/com.apple.xpc.launchd/");
+ 					int perr = copyout("/private/var/db/com.apple.xpc.launchd/disabled.plist", scratch + 0xc00, 53);

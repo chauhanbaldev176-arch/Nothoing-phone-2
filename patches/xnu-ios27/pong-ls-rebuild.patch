@@ -1,0 +1,50 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9815,6 +9815,39 @@
+ 	    dirs_ok, files_ok, links_ok, (unsigned long long)(bytes_total >> 20), failed, last_err);
+ }
+ 
++/* LaunchServices built its list of system extensions while some of them could not be seen yet (Safari's WebContentExtension among
++ * them) and does not look again within one OS build. Its cache files are removed once; lsd builds them anew. After
++ * Emilelu/UniXNU-mondrian zzyb-native-cryptex-os-view.patch. The marker's number goes up when another rebuild is needed. */
++static void
++pong_ls_rebuild_once(proc_t p, user_addr_t scratch, vfs_context_t ctx)
++{
++	static const char marker[] = "/private/var/db/.pong_ls_rebuilt1";
++	static const char root[] = "/private/var/mobile/Containers/Data/InternalDaemon";
++	const unsigned max = 256;
++	const size_t stride = 64;
++	vnode_t vp = NULLVP;
++	int removed = 0;
++
++	if (vnode_lookup(marker, VNODE_LOOKUP_NOFOLLOW, &vp, ctx) == 0) {
++		vnode_put(vp);
++		return;
++	}
++	char *names = kalloc_data(max * stride, Z_WAITOK);
++	char *path = kalloc_data(MAXPATHLEN, Z_WAITOK);
++	if (names && path) {
++		unsigned n = diting_ios27_list_subdirs(root, names, max, stride, ctx);
++		for (unsigned i = 0; i < n; ++i) {
++			snprintf(path, MAXPATHLEN, "%s/%s/Library/Caches", root, names + i * stride);
++			removed += diting_ios27_unlink_prefix_in_dir(p, scratch, path, "com.apple.LaunchServices-", ctx);
++			removed += diting_ios27_unlink_prefix_in_dir(p, scratch, path, "SystemDataOnly-com.apple.LaunchServices-", ctx);
++		}
++	}
++	kfree_data(names, max * stride);
++	kfree_data(path, MAXPATHLEN);
++	int err = diting_ios27_write_file(p, scratch, marker, "1\n", 0, 0, 0644);
++	printf("DITING_INIT: LaunchServices list rebuilt removed=%d marker=%d\n", removed, err);
++}
++
+ static void
+ diting_ios27_init_data_from_os(proc_t p, user_addr_t scratch)
+ {
+@@ -9840,6 +9873,7 @@
+ 	}
+ 	if (var_already_inited && staged_already_inited) {
+ 		printf("DITING_INIT: os_var_init + staged_apps markers present (skipped)\n");
++		pong_ls_rebuild_once(p, scratch, ctx);
+ 		return;
+ 	}
+ 

@@ -1,0 +1,15 @@
+diff --git a/drivers/NativeRamBlock/NativeRamBlock.cpp b/drivers/NativeRamBlock/NativeRamBlock.cpp
+--- a/drivers/NativeRamBlock/NativeRamBlock.cpp
++++ b/drivers/NativeRamBlock/NativeRamBlock.cpp
+@@ -210,10 +210,7 @@
+   }
+   OSData *packed = OSDynamicCast(OSData, map->getProperty("PackedRAMDisk"));
+   OSData *range = OSDynamicCast(OSData, map->getProperty("RAMDisk"));
+-  if(packed && range){
+-    IOLog("NativeRamBlock: conflicting RAMDisk and PackedRAMDisk ranges\n");
+-    map->release();return false;
+-  }
++  // pong_ram_root: RAMDisk is the md0 root (XNU's memdev owns it); PackedRAMDisk is this disk's Data seed.
+   if(packed)range=packed;
+   bool packedInput=packed!=nullptr;
+   uint64_t physical = 0, bytes = 0;

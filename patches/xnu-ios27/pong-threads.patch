@@ -1,0 +1,55 @@
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -1006,7 +1006,13 @@
+ void
+ diting_dump_task_threads(const char *name, int pid, task_t task, int with_bt)
+ {
+-	struct { uint32_t state; uint64_t pc, lr, fp, wev; } tinfo[24];
++	/* CommCenter has more than 24 threads: 128 of them do not fit on the stack. */
++	enum { DITING_THREADS = 128 };
++	struct diting_thread { uint32_t state; uint64_t pc, lr, fp, wev, tid; } *tinfo;
++	tinfo = kalloc_data(DITING_THREADS * sizeof(*tinfo), Z_WAITOK_ZERO);
++	if (tinfo == NULL) {
++		return;
++	}
+ 	int n = 0;
+ 	vm_map_t map = VM_MAP_NULL;
+ 	task_lock(task);
+@@ -1018,10 +1024,11 @@
+ 	}
+ 	thread_t th;
+ 	queue_iterate(&task->threads, th, thread_t, task_threads) {
+-		if (n >= 24) {
++		if (n >= DITING_THREADS) {
+ 			break;
+ 		}
+ 		tinfo[n].state = th->state;
++		tinfo[n].tid = thread_tid(th);
+ 		tinfo[n].wev = (uint64_t)th->wait_event;
+ 		tinfo[n].pc = tinfo[n].lr = tinfo[n].fp = 0;
+ #if __arm64__
+@@ -1038,13 +1045,13 @@
+ 	printf("DITING_TH: %s[%d] threads=%d pass=%d\n", name, pid, n, with_bt);
+ 	for (int i = 0; i < n; i++) {
+ 		if (!with_bt) {
+-			printf("DITING_TH:   #%d st=0x%x pc=0x%llx lr=0x%llx fp=0x%llx wev=0x%llx\n",
+-			    i, tinfo[i].state, tinfo[i].pc, tinfo[i].lr, tinfo[i].fp, tinfo[i].wev);
++			printf("DITING_TH:   #%d st=0x%x pc=0x%llx lr=0x%llx fp=0x%llx wev=0x%llx tid=%llu\n",
++			    i, tinfo[i].state, tinfo[i].pc, tinfo[i].lr, tinfo[i].fp, tinfo[i].wev, tinfo[i].tid);
+ 		} else if (map != VM_MAP_NULL && tinfo[i].fp >= 0x100000000ULL &&
+ 		    tinfo[i].fp < 0x7000000000ULL && !(tinfo[i].fp & 7)) {
+ 			uint64_t fp = tinfo[i].fp;
+ 			printf("DITING_BT: %s#%d", name, i);
+-			for (int f = 0; f < 10 && fp >= 0x100000000ULL && fp < 0x7000000000ULL && !(fp & 7); f++) {
++			for (int f = 0; f < 24 && fp >= 0x100000000ULL && fp < 0x7000000000ULL && !(fp & 7); f++) {
+ 				uint64_t frame[2] = {0, 0};
+ 				if (vm_map_read_user(map, (vm_map_offset_t)fp, frame, sizeof(frame)) != KERN_SUCCESS) {
+ 					break;
+@@ -1061,6 +1068,7 @@
+ 	if (map != VM_MAP_NULL) {
+ 		vm_map_deallocate(map);
+ 	}
++	kfree_data(tinfo, DITING_THREADS * sizeof(*tinfo));
+ }
+ 
+ kern_return_t

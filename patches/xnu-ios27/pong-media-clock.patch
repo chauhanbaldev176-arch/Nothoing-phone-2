@@ -1,0 +1,28 @@
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -6205,7 +6205,7 @@
+  * the original bytes match, so a different file or build is left alone.
+  */
+ #include <pexpert/device_tree.h>
+-#define CS_TEXT_FIXUP_MAX 32
++#define CS_TEXT_FIXUP_MAX 64
+ #define CS_TEXT_FIXUP_BYTES 16
+ struct cs_text_fixup {
+ 	char            name[64];
+--- a/osfmk/kern/sched_rt.c
++++ b/osfmk/kern/sched_rt.c
+@@ -86,9 +86,12 @@
+ 	assert((abstime >> 32) == 0 && (uint32_t)abstime != 0);
+ 	min_rt_quantum = (uint32_t)abstime;
+ 
+-	/* maximum rt computation (50 ms) */
++	/*
++	 * maximum rt computation: 50 ms by an iPhone's 24 MHz clock is 62.5 ms by this chip's 19.2 MHz. Programs that carry
++	 * 24 MHz as a constant (CoreAudio) ask for the former and were refused, which ended their sound thread.
++	 */
+ 	clock_interval_to_absolutetime_interval(
+-		50, 1000 * NSEC_PER_USEC, &abstime);
++		62500, NSEC_PER_USEC, &abstime);
+ 	assert((abstime >> 32) == 0 && (uint32_t)abstime != 0);
+ 	max_rt_quantum = (uint32_t)abstime;
+ 

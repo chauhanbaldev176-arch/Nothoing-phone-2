@@ -1,0 +1,45 @@
+Restart and shutdown: launchd ending while the system goes down is not a panic, and no proc_rele(NULL).
+
+From UniXNU ccd2dc1, patches/xnu-12377/shutdown-initproc-fault-and-proc-rele-guard.patch, unchanged. BSD-2-Clause-Patent; the changed
+files are APSL-2.0.
+
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index d3124ad..d2f7a46 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1688,6 +1688,20 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+ 	}
+ #endif
+ 
++	extern int get_system_inshutdown(void);
++	if (get_system_inshutdown() && p == initproc) {
++		printf("shutdown: preventing pid 1 teardown during system shutdown (rv=0x%x)\n", rv);
++		os_reason_free(exit_reason);
++		if (current_proc() == p) {
++			thread_terminate(self);
++			if (thread_can_terminate) {
++				thread_exception_return();
++				/* NOTREACHED */
++			}
++		}
++		return 0;
++	}
++
+ 	/*
+ 	 * If a thread in this task has already
+ 	 * called exit(), then halt any others
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index 433e88a..4e69064 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -609,7 +609,9 @@ proc_shutdown(int only_non_dext)
+ 	if (p && p != self) {
+ 		psignal(p, SIGTERM);
+ 	}
+-	proc_rele(p);
++	if (p) {
++		proc_rele(p);
++	}
+ 
+ 	printf("Killing all processes ");
+ 

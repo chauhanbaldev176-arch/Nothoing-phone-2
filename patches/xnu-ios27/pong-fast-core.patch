@@ -1,0 +1,202 @@
+The drawing thread runs on the one Cortex-X2. After qiumochen/UniXNU-zizhan 0014-zizhan-fast-core (same SM8475), which took it only when idle.
+
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -138,6 +138,86 @@
+ 
+ TUNABLE(bool, cpulimit_affects_quantum, "cpulimit_affects_quantum", true);
+ 
++/*
++ * pong: CPU 7 is a Cortex-X2, CPUs 4 to 6 are Cortex-A710s. Edge takes them for equal, and the render server's drawing thread had the X2
++ * for 10 to 17 % of its time (profile, calls-24) while a frame cost it 7 ms of the 8.7 there are. Only UI/user-initiated+ threads
++ * prefer the P-cluster (CPUs 4-7) together to avoid E-core spill (ios-redfin gpu.md L37); CPU 7 (X2) is preferred for 53+.
++ * Raised from BASEPRI_FOREGROUND to BASEPRI_USER_INITIATED so helper threads stop cooking X2 into LMh throttling. pong_fast_pri=0: off.
++ */
++TUNABLE(uint32_t, pong_fast_pri, "pong_fast_pri", BASEPRI_USER_INITIATED);
++enum { PONG_FAST_CPU = 7, PONG_FAST_FIRST = 4, PONG_FAST_TAKES = 53 };
++/* The main threads of SpringBoard and the apps take the X2 by pong_main_core(); the console's "prime off" stops that. */
++uint32_t pong_main_fast = 1;
++/*
++ * After NamiOS kern.sweet_ui_rebal (platform/nami/nami_ui_sched.c, MIT): a main thread that lost the X2 to the drawing thread went on
++ * running on an A710 to its end, up to 9 ms, while the X2 was idle again (calls-89: it got the X2 for 1 to 5 ms at a time). So the X2
++ * asks for it back before it goes to sleep. pong_main_on: that core runs such a thread now. pong_main_pull: it is asked to give it up.
++ */
++enum { PONG_PULL_AFTER_US = 200 };
++static volatile uint8_t pong_main_on[PONG_FAST_CPU + 1];
++static uint64_t pong_main_pull;
++uint32_t pong_main_pulls[2];    /* asked, given up; for the console's "cpu" */
++
++static bool
++pong_main_thread(thread_t thread)
++{
++	const task_t task = get_threadtask(thread);
++
++	return task != kernel_task && (thread_t)queue_first(&task->threads) == thread;
++}
++
++static bool
++pong_main_ui(thread_t thread)
++{
++	return pong_main_thread(thread) && thread->sched_pri >= BASEPRI_FOREGROUND && thread->sched_pri < BASEPRI_RTQUEUES;
++}
++
++/* The X2 is about to wait for an interrupt: splsched, no locks held. */
++static void
++pong_main_ask(processor_t fast)
++{
++	const uint64_t now = mach_absolute_time();
++	processor_t from = PROCESSOR_NULL;
++	uint64_t after;
++
++	if (fast->cpu_id != PONG_FAST_CPU || pong_main_fast == 0 || pong_fast_pri == 0 || !fast->is_recommended) {
++		return;
++	}
++	nanoseconds_to_absolutetime(PONG_PULL_AFTER_US * NSEC_PER_USEC, &after);
++	for (int c = 0; c < PONG_FAST_CPU; c++) {
++		const processor_t p = processor_array[c];
++		if (pong_main_on[c] && p != PROCESSOR_NULL && p->last_dispatch + after <= now &&
++		    (from == PROCESSOR_NULL || p->last_dispatch < from->last_dispatch)) {
++			from = p;
++		}
++	}
++	if (from == PROCESSOR_NULL) {
++		return;
++	}
++	sched_ipi_type_t ipi = SCHED_IPI_NONE;
++	pset_lock(from->processor_set);
++	if (from->state == PROCESSOR_RUNNING && pong_main_on[from->cpu_id] &&
++	    !(os_atomic_or_orig(&pong_main_pull, BIT(from->cpu_id), relaxed) & BIT(from->cpu_id))) {
++		ipi = sched_ipi_action(from, THREAD_NULL, SCHED_IPI_EVENT_REBALANCE);
++		os_atomic_inc(&pong_main_pulls[0], relaxed);
++	}
++	pset_unlock(from->processor_set);
++	sched_ipi_perform(from, ipi);
++}
++
++/* thread_select, on the asked core: true if its thread is to go; thread_setrun() then puts it on the X2. The request ends here. */
++static bool
++pong_main_give(processor_t processor, thread_t thread, bool still_running)
++{
++	if (!(os_atomic_andnot_orig(&pong_main_pull, BIT(processor->cpu_id), relaxed) & BIT(processor->cpu_id)) ||
++	    !still_running || !pong_main_ui(thread) || thread->bound_processor != PROCESSOR_NULL ||
++	    processor_array[PONG_FAST_CPU]->state != PROCESSOR_IDLE) {
++		return false;
++	}
++	os_atomic_inc(&pong_main_pulls[1], relaxed);
++	return true;
++}
++
+ TUNABLE(uint32_t, nonurgent_preemption_timer_us, "nonurgent_preemption_timer", 50); /* microseconds */
+ static uint64_t nonurgent_preemption_timer_abs = 0;
+ 
+@@ -2585,6 +2665,9 @@
+ 		bool bound_elsewhere     = thread->bound_processor != PROCESSOR_NULL && thread->bound_processor != processor;
+ 
+ 		bool avoid_processor     = !is_yielding && SCHED(avoid_processor_enabled) && SCHED(thread_avoid_processor)(processor, thread, *reason);
++		if (__improbable(bit_test(pong_main_pull, processor->cpu_id)) && pong_main_give(processor, thread, still_running && !is_yielding)) {
++			avoid_processor = true;
++		}
+ 
+ 		bool ok_to_run_realtime_thread = sched_ok_to_run_realtime_thread(pset, processor, true);
+ 
+@@ -3096,6 +3179,9 @@
+ 
+ 			processor_state_update_from_new_thread(processor, thread, false);
+ 			processor->active_thread = thread;
++			if (processor->cpu_id < PONG_FAST_CPU) {
++				pong_main_on[processor->cpu_id] = pong_main_ui(thread);
++			}
+ 
+ 			if (thread->last_processor != processor && thread->last_processor != NULL) {
+ 				if (thread->last_processor->processor_set != processor->processor_set) {
+@@ -3242,6 +3328,9 @@
+ 	 */
+ 	processor_state_update_from_new_thread(processor, thread, false);
+ 	processor->active_thread = thread;
++	if (processor->cpu_id < PONG_FAST_CPU) {
++		pong_main_on[processor->cpu_id] = pong_main_ui(thread);
++	}
+ 
+ 	if (thread->last_processor != processor && thread->last_processor != NULL) {
+ 		if (thread->last_processor->processor_set != processor->processor_set) {
+@@ -5109,6 +5198,25 @@
+ 
+ 	assert3u(thread->sched_pri, <=, MAXPRI);
+ 
++	if (pong_fast_pri != 0 && thread->sched_pri >= (int)pong_fast_pri && thread->sched_pri < BASEPRI_RTQUEUES &&
++	    get_threadtask(thread) != kernel_task) {
++		processor_t fast = processor_array[PONG_FAST_CPU];
++		if (fast != PROCESSOR_NULL && fast->processor_set == pset && fast->is_recommended &&
++		    !bit_test(pset->pending_AST_URGENT_cpu_mask, fast->cpu_id) &&
++		    thread->sched_pri >= PONG_FAST_TAKES && (fast->state == PROCESSOR_IDLE ||
++		    ((fast->state == PROCESSOR_RUNNING || fast->state == PROCESSOR_DISPATCHING) && fast->current_pri < thread->sched_pri))) {
++			return fast;
++		}
++		for (int c = PONG_FAST_CPU - 1; c >= PONG_FAST_FIRST; c--) {
++			processor_t pcpu = processor_array[c];
++			if (pcpu != PROCESSOR_NULL && pcpu->processor_set == pset && pcpu->is_recommended &&
++			    !bit_test(pset->pending_AST_URGENT_cpu_mask, pcpu->cpu_id) &&
++			    pcpu->state == PROCESSOR_IDLE) {
++				return pcpu;
++			}
++		}
++	}
++
+ 	/*
+ 	 * At this point, we may have a processor hint, and we may have
+ 	 * an initial starting pset. If the hint is not in the pset, or
+@@ -5490,6 +5598,28 @@
+ }
+ 
+ /*
++ * pong: an app builds each frame on its main thread. In the swipes of calls-88 SpringBoard's was busy 84 % of the time, 95 % of that on
++ * the A710s while the X2 was 30 % busy: a core only chosen for an unbound thread is a hint, any A710 takes it from the shared queue.
++ * So such a thread is bound to the X2 for this one stay, if the X2 is idle or does less important work, and otherwise let go. It comes
++ * here again on every wakeup and every preemption, so it never waits behind the drawing thread. Same idea as sheng-edge-prime-cpu.
++ */
++static void
++pong_main_core(thread_t thread)
++{
++	const processor_t fast = processor_array[PONG_FAST_CPU];
++
++	if (pong_fast_pri == 0 || fast == PROCESSOR_NULL || !pong_main_thread(thread) ||
++	    (thread->bound_processor != PROCESSOR_NULL && thread->bound_processor != fast)) {
++		return;
++	}
++	const bool take = pong_main_fast != 0 && thread->sched_pri >= (int)pong_fast_pri && thread->sched_pri < BASEPRI_RTQUEUES &&
++	    fast->is_recommended && !bit_test(fast->processor_set->pending_AST_URGENT_cpu_mask, fast->cpu_id) &&
++	    (fast->state == PROCESSOR_IDLE || ((fast->state == PROCESSOR_RUNNING || fast->state == PROCESSOR_DISPATCHING) &&
++	    fast->current_pri < thread->sched_pri));
++	thread->bound_processor = take ? fast : PROCESSOR_NULL;
++}
++
++/*
+  *	thread_setrun:
+  *
+  *	Dispatch thread for execution, onto an idle
+@@ -5526,6 +5656,7 @@
+ 		SCHED(update_priority)(thread);
+ 	}
+ 	thread->sfi_class = sfi_thread_classify(thread);
++	pong_main_core(thread);
+ 
+ 	if (thread->bound_processor == PROCESSOR_NULL) {
+ 		/*
+@@ -5792,6 +5923,9 @@
+ 	if (result != AST_NONE) {
+ 		return check_reason | result | (thread_is_eager_preempt(thread) ? AST_URGENT : AST_NONE);
+ 	}
++	if (__improbable(bit_test(pong_main_pull, processor->cpu_id)) && pong_main_ui(thread)) {
++		return check_reason | AST_PREEMPT | AST_URGENT;
++	}
+ 
+ 	/*
+ 	 * Same for avoid-processor
+@@ -6496,6 +6630,7 @@
+ 			}
+ 		}
+ 
++		pong_main_ask(processor);
+ 		IDLE_KERNEL_DEBUG_CONSTANT(
+ 			MACHDBG_CODE(DBG_MACH_SCHED, MACH_IDLE) | DBG_FUNC_NONE, (uintptr_t)thread_tid(thread), rt_runq_count(pset), SCHED(processor_runq_count)(processor), -1, 0);
+ 

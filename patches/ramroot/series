@@ -1,0 +1,7 @@
+# pong RAM-only root (work/ram-boot-design.md). Three trees, applied with `patch -p1`, in this order:
+# UniXNU/DarwinBoot 3c757340 after components-ios27/darwinboot-replace-in-ram.patch: resident window, RAMDisk + PackedRAMDisk, PongFirmware.
+0001-darwinboot-pongstage-resident-root.patch
+# XNU, after patches/xnu-ios27/series (needs diting-ios27-ufs-systemos-data-mount.patch applied first).
+0002-xnu-pong-ram-root.patch
+# Private NativeRamBlock copy in build-pong-ios27-drivers.py, after patches/wifi/series.
+0003-nativeramblock-packed-seed-beside-md0.patch

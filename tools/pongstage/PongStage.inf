@@ -1,0 +1,31 @@
+## SPDX-License-Identifier: BSD-2-Clause-Patent
+# Build inside a Mu/edk2 workspace next to DarwinBoot (same CLANGPDB toolchain), e.g. by listing
+# this INF in a DSC [Components] section. Loaded by UniXNU as a [[driver]] (see README.md).
+[Defines]
+  INF_VERSION    = 0x00010019
+  BASE_NAME      = PongStage
+  FILE_GUID      = 22BFB133-0D6D-4ADD-B5A7-15360805BE75
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 0.1
+  ENTRY_POINT    = PongStageEntry
+
+[Sources]
+  PongStage.c
+  PongStageCore.h
+  PongResident.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  MemoryAllocationLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid   ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid ## CONSUMES
+  gEfiUsbFunctionIoProtocolGuid ## CONSUMES

@@ -1,0 +1,11 @@
+--- a/src/freedreno/vulkan/tu_knl_darwin.cc
++++ b/src/freedreno/vulkan/tu_knl_darwin.cc
+@@ -1503,6 +1503,8 @@
+       for (unsigned at = 0; at < total; at += batch) {
+          unsigned count = MIN2(total - at, batch);
+          uint32_t chunk_fence = 0;
++         /* Drain CPU write-combine buffers before handing cross-thread IB pointers to the kernel/GPU. */
++         __asm__ volatile("dsb sy" ::: "memory");
+          VkResult result = darwin_submit_chunk(queue, all + at, count, &chunk_fence);
+          if (result != VK_SUCCESS)
+             return result;

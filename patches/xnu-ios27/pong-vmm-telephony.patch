@@ -1,0 +1,99 @@
+--- a/bsd/kern/hvg_sysctl.c
++++ b/bsd/kern/hvg_sysctl.c
+@@ -30,6 +30,10 @@
+ #include <libkern/libkern.h>
+ #include <kern/hvg_hypercall.h>
+ #include <stdbool.h>
++#include <string.h>
++#include <sys/kauth.h>
++#include <sys/proc.h>
++#include <pexpert/pexpert.h>
+ 
+ /* Translate hypercall error code to syscall error code */
+ static int
+@@ -132,6 +136,45 @@
+ 	return SYSCTL_OUT(req, &uuid, sizeof(uuid));
+ }
+ 
++/*
++ * vmm-present is there for AMFI, but MobileGestalt's IsVirtualDevice reads it too, and a virtual device has no modem: CommCenter then
++ * takes its NoBBRadioModule. With pong_cell_ui=1 the telephony programs (user _wireless, and CommCenter's own helpers) hear the truth.
++ * So do corebrightnessd (light sensor), locationd and gpsd: a virtual device has no GPS either, and gpsd was never asked for. Not the graphics: QuartzCore picks plain
++ * pixel formats for a virtual device, and Apple's own, which an Adreno does not have, for an iPhone.
++ */
++/* More programs to try it with, by name: pong_real=Preferences,hapticd */
++static bool
++pong_real_listed(const char *name)
++{
++	char list[128] = "", *next = list, *item;
++	if (!PE_parse_boot_arg_str("pong_real", list, (int)sizeof(list))) {
++		return false;
++	}
++	while ((item = strsep(&next, ",")) != NULL) {
++		if (*item != '\0' && strcmp(item, name) == 0) {
++			return true;
++		}
++	}
++	return false;
++}
++
++bool pong_telephony_caller(void);
++bool
++pong_telephony_caller(void)
++{
++	char name[32] = "";
++	int ui = 0;
++	if (!PE_parse_boot_argn("pong_cell_ui", &ui, sizeof(ui)) || ui != 1) {
++		return false;
++	}
++	proc_selfname(name, (int)sizeof(name));
++	return kauth_getuid() == 25 || strncmp(name, "CommCenter", 10) == 0 || strcmp(name, "abm-helper") == 0 ||
++	    strcmp(name, "locationd") == 0 || strcmp(name, "gpsd") == 0 || strcmp(name, "corebrightnessd") == 0 ||
++	    strcmp(name, "audiomxd") == 0 || strcmp(name, "callservicesd") == 0 ||
++	    strcmp(name, "InCallService") == 0 || strcmp(name, "MobilePhone") == 0 ||
++	    strcmp(name, "Preferences") == 0 || strcmp(name, "sharingd") == 0 || pong_real_listed(name);
++}
++
+ static int
+ sysctl_vmm_present(__unused struct sysctl_oid *oidp,
+     __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+@@ -146,7 +170,7 @@
+ 	vmm_present = cpuid_vmm_present();
+ #endif
+ 
+-	vmm_present = !!vmm_present;
++	vmm_present = vmm_present && !pong_telephony_caller();
+ 	return SYSCTL_OUT(req, &vmm_present, sizeof(vmm_present));
+ }
+ 
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -1653,12 +1653,28 @@
+ 	return error;
+ }
+ 
++/*
++ * pong: MobileGestalt saves its answers in a file, "virtual device" too. If the helper writes it before CommCenter asks, CommCenter reads
++ * that instead of kern.hv_vmm_present and starts without a modem (run calls-11). Without the file it works its answers out itself.
++ */
++extern bool pong_telephony_caller(void);
++static bool
++pong_hide_from_telephony(struct vnode *vp)
++{
++	const char *name = vp->v_name;
++	return name && strcmp(name, "com.apple.MobileGestalt.plist") == 0 && pong_telephony_caller();
++}
++
+ int
+ mac_vnode_check_open(vfs_context_t ctx, struct vnode *vp, int acc_mode)
+ {
+ 	kauth_cred_t cred;
+ 	int error;
+ 
++	if (pong_hide_from_telephony(vp)) {
++		printf("pong: telephony works out its device facts itself\n");
++		return ENOENT;
++	}
+ #if SECURITY_MAC_CHECK_ENFORCE
+ 	/* 21167099 - only check if we allow write */
+ 	if (!mac_vnode_enforce) {

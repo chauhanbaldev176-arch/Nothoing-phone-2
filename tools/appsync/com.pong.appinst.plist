@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.pong.appinst</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/pong-appinst</string>
+		<string>-com.rileytestut.AltStore</string><string>-ph.telegra.Telegraph</string>
+		<string>https://github.com/claration/Feather/releases/download/v2.10.1/Feather.ipa</string><string>5eae7eb0ed3050a3f0d2e212c324e6ac8b7fa3f21721414e10c6ff952222fb6d</string><string>thewonderofyou.Feather</string>
+		<string>https://github.com/nicegram/Nicegram-iOS/releases/download/v2.6.9-build-736/Nicegram.ipa</string><string>0aa90ba81d82b88be4300643a26fe9ae440dad75e8e5a67ae825f6881dd67c66</string><string>app.nicegram</string>
+		<string>https://github.com/1Selxo/Mangatan/releases/download/v1.3.7/Mangatan-v1.3.7-build.229-a0ce8de-ios.ipa</string><string>db90f6bed4e2d6048e833c0d8038d93adb3b68922181792aa5c29b0d00afb8ee</string><string>com.selxo.mangatan</string>
+		<string>https://get.videolan.org/vlc-iOS/3.6.4/VLC-iOS.ipa</string><string>819e914574a4a234cd9c34f5a94d327857c66d8dfb638dc9c1a9081a1b5641a2</string><string>org.videolan.vlc-ios</string>
+		<string>https://github.com/brave/brave-browser/releases/download/v1.104.46/brave-core-ios-1.104.46.ipa</string><string>832e1fcdbc4cfe6768468d2fbcb3b49a0e48170a6f59bc7041822bddb783599b</string><string>com.brave.ios.BrowserBeta</string>
+		<string>https://github.com/yattee/yattee/releases/download/2.0.0-beta.278/Yattee-2.0.0-iOS.ipa</string><string>144be06eed90a11b38a8866e9d236a4e4580777dc5b594857d9ade84981f94c1</string><string>stream.yattee.app</string>
+		<string>https://github.com/KRTirtho/spotube/releases/download/v6.3.0/Spotube-ios.ipa</string><string>d29ae30ff4cbb7953b2b8c9a6605fe22e3bb99b33569978e8d685d38dffc47cd</string><string>org.spotube.spotube.Spotube</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>UserName</key>
+	<string>root</string>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

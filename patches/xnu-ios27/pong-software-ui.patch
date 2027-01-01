@@ -1,0 +1,119 @@
+Software drawing on pong: no background layers in backboardd, the plainer look,
+and the console hooks to try the look on one program at a time.
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -6938,6 +6938,27 @@
+ 		imgp->ip_envc++;
+ 	}
+ 
++	/*
++	 * pong: without a GPU, CoreAnimation asserts in AsynchronousNode::retain_surface
++	 * ("found != slist->end ()") as soon as a layer drawn in the background is reused.
++	 */
++	if (strcmp(imgp->ip_strings + strlen(EXECUTABLE_KEY), "/usr/libexec/backboardd") == 0) {
++		int software = 0;
++		PE_parse_boot_argn("pong_software_ui", &software, sizeof(software));
++		if (software && imgp->ip_argspace >= new_ptr_size) {
++			error = exec_add_user_string(imgp, CAST_USER_ADDR_T("CA_DISABLE_ASYNCHRONOUS=1"), UIO_SYSSPACE, TRUE);
++			if (error) {
++				goto bad;
++			}
++			if (imgp->ip_argspace < new_ptr_size) {
++				error = E2BIG;
++				goto bad;
++			}
++			imgp->ip_argspace -= new_ptr_size;
++			imgp->ip_envc++;
++		}
++	}
++
+ 	/* Save space for envv[] NULL terminator */
+ 	if (imgp->ip_argspace < new_ptr_size) {
+ 		error = E2BIG;
+@@ -10276,6 +10297,32 @@
+ 				}
+ 			}
+ 			diting_ios27_init_data_from_os(p, scratch);
++			/* pong: CoreAnimation cannot draw Liquid Glass without a GPU, so ask iOS for its plainer look. */
++			{
++				int software = 0;
++				PE_parse_boot_argn("pong_software_ui", &software, sizeof(software));
++				static const char head[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>";
++				static const struct { const char *path, *keys; } plain[] = {
++				    {"/private/var/Managed Preferences/mobile/.GlobalPreferences.plist",
++				     "<key>com.apple.SwiftUI.FailSolariumHardwareCheck</key><true/>"
++				     "<key>SolariumForceFallback</key><true/><key>UISolariumForceFallback</key><true/>"},
++				    {"/private/var/Managed Preferences/mobile/com.apple.UIKit.plist",
++				     "<key>UISolariumForceFallback</key><true/>"},
++				    {"/private/var/Managed Preferences/mobile/com.apple.Accessibility.plist",
++				     "<key>EnhancedBackgroundContrastEnabled</key><true/><key>DarkenSystemColors</key><true/>"},
++				};
++				for (unsigned i = 0; i < sizeof(plain) / sizeof(plain[0]); ++i) {
++					char body[512];
++					int rc;
++					if (software) {
++						snprintf(body, sizeof(body), "%s%s</dict></plist>\n", head, plain[i].keys);
++						rc = diting_ios27_write_file(p, scratch, plain[i].path, body, 0, 0, 0644);
++					} else {
++						rc = diting_ios27_unlink_path(p, scratch, plain[i].path);
++					}
++					printf("DITING_INIT: plain look %u on=%d rc=%d\n", i, software, rc);
++				}
++			}
+ 			native_gpu_addon_prepare(p, scratch);
+ 			printf("DITING_INIT: gpu-addon files=%d written=%d same=%d fail=%d err=%d ext=%d/%d\n",
+ 			    native_gpu_addon_files, native_gpu_addon_written, native_gpu_addon_same,
+--- a/bsd/kern/kern_sysctl.c
++++ b/bsd/kern/kern_sysctl.c
+@@ -2252,6 +2252,32 @@
+ 
+ static uint64_t osvariant_status = 0;
+ 
++/* pong: USB console commands "plain NAME" and "kill NAME" */
++char pong_plain_name[33];
++
++static int
++pong_kill_match(proc_t p, void *name)
++{
++	return proc_getpid(p) > 1 && strcmp(proc_best_name(p), name) == 0;
++}
++
++static int
++pong_kill_one(proc_t p, void *count)
++{
++	psignal(p, SIGKILL);
++	++*(unsigned *)count;
++	return PROC_RETURNED;
++}
++
++unsigned pong_kill_named(const char *name);
++unsigned
++pong_kill_named(const char *name)
++{
++	unsigned count = 0;
++	proc_iterate(PROC_ALLPROCLIST, pong_kill_one, &count, pong_kill_match, __DECONST(void *, name));
++	return count;
++}
++
+ STATIC int
+ sysctl_osvariant_status(__unused struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
+ {
+@@ -2267,6 +2293,17 @@
+ 		}
+ 	}
+ 
++	/*
++	 * pong: a program of the chosen name is told that the build is internal
++	 * (debugger allowed, release type internal), which is what lets SwiftUI and
++	 * UIKit read their options for drawing without Liquid Glass.
++	 */
++	uint64_t pong_status = osvariant_status | (OS_VARIANT_S_YES << 2) | (OS_VARIANT_S_YES << 4);
++	if (req->newptr == 0 && proc_getpid(req->p) != 1 && osvariant_status != 0 &&
++	    pong_plain_name[0] && strcmp(pong_plain_name, proc_best_name(req->p)) == 0) {
++		arg1 = &pong_status;
++	}
++
+ 	int err = sysctl_handle_quad(oidp, arg1, arg2, req);
+ 
+ 	reset_debug_syscall_rejection_mode();

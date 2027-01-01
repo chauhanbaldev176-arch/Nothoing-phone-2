@@ -1,0 +1,159 @@
+iPhone Storage's list of apps ("Unable to load app storage detail", the bar stuck at "Sizing"). It comes from
+spaceattributiond, which never ran here for three reasons, all answered in the kernel without changing the volume:
+1. launchd starts it only on a device whose tree says /filesystems e-apfs. Only launchd is told so: with the property in
+   the tree APFS and the key store would change their ways as well.
+2. It ends at once ("Space Attribution Framework is NOT supported") unless Data has clone mapping.
+3. It looks for a volume with the Data role and asks APFS for folder sizes kept since the volume was formatted; ours keeps
+   none, so APFS adds a folder up when asked (its own dir-stats get without the "only kept sizes" flag).
+2 and 3 are answered only to tasks entitled to com.apple.private.apfs.space-attribution. pong_saf=0 turns all three off.
+
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -137,6 +137,7 @@
+ #endif
+ 
+ #include <sys/sdt.h>
++#include <IOKit/IOBSD.h>
+ 
+ #define ESUCCESS 0
+ #undef mount_t
+@@ -774,6 +775,87 @@
+ 	}
+ }
+ 
++/*
++ * iPhone Storage's list of apps comes from spaceattributiond. It wants what only a Data volume formatted for it has: the
++ * Data role, clone mapping and sizes APFS keeps up to date per folder ("dir-stats"). Ours has none, and turning them on
++ * would change the volume. So only a task entitled to measure space is answered here, and only about Data: the role; clone
++ * mapping, so that it runs at all; and a folder's size, which APFS adds up when asked. pong_saf=0 turns all of it off.
++ */
++static TUNABLE(int, native_storage_saf, "pong_saf", 1);
++
++/* launchd starts spaceattributiond only on a device whose tree says "e-apfs"; APFS and the key store would act on that too. */
++bool
++native_storage_measurable(void)
++{
++	return native_storage_saf && native_storage_data != NULL;
++}
++
++static bool
++native_storage_measured(mount_t mp)
++{
++	return native_storage_measurable() && mp == native_storage_data &&
++	       IOCurrentTaskHasEntitlement("com.apple.private.apfs.space-attribution");
++}
++
++#define NATIVE_APFS_VOLUME_ROLE 0x40024a6cu     /* uint16_t */
++#define NATIVE_APFS_DIR_STATS   0xc1104a71u     /* struct native_dir_stats */
++#define NATIVE_APFS_SPEC_TELEM  0xc0f84a7eu     /* 248 bytes: uint32_t operation; bit 0 of byte 7: folders in it count too */
++
++struct native_dir_stats {
++	uint32_t version;
++	uint32_t op;            /* 0 get, 1 set */
++	uint64_t flags;         /* asked: 1 only kept sizes, 2 by inode; answered: 4 kept for space attribution */
++	uint64_t valid;         /* 1 clone_size, 2 and 8 purgeable_size */
++	uint64_t inode;
++	uint64_t key;
++	uint64_t unknown[2];
++	uint64_t count;
++	uint64_t size;
++	uint64_t clone_size;
++	uint64_t purgeable_size;
++	uint64_t rest[23];
++};
++_Static_assert(sizeof(struct native_dir_stats) == 0x110, "APFSIOC_DIR_STATS_OP");
++
++int
++native_storage_fsctl(vnode_t vp, u_long cmd, caddr_t data, int options, vfs_context_t ctx)
++{
++	if (!native_storage_measured(vnode_mount(vp))) {
++		return VNOP_IOCTL(vp, cmd, data, options, ctx);
++	}
++	if ((uint32_t)cmd == NATIVE_APFS_SPEC_TELEM && *(uint32_t *)data == 2) {
++		data[7] |= 1;   /* the sizes below are those of whole trees */
++		return 0;
++	}
++	struct native_dir_stats *stats = (struct native_dir_stats *)data, asked = {};
++	if ((uint32_t)cmd == NATIVE_APFS_DIR_STATS) {
++		asked = *stats;
++	}
++	int error = VNOP_IOCTL(vp, cmd, data, options, ctx);
++	if ((uint32_t)cmd == NATIVE_APFS_VOLUME_ROLE && error == 0) {
++		*(uint16_t *)data = 0x40;       /* Data */
++	}
++	if ((uint32_t)cmd != NATIVE_APFS_DIR_STATS) {
++		return error;
++	}
++	if (asked.op == 1) {
++		return error == ENOTSUP && vnode_isdir(vp) ? 0 : error;         /* nothing to keep: every get adds up */
++	}
++	if (asked.op == 0 && (asked.flags & ~2ULL) == 1) {
++		if (error == ENOTSUP) {
++			*stats = asked;
++			stats->flags &= ~1ULL;
++			error = VNOP_IOCTL(vp, cmd, data, options, ctx);
++		}
++		if (error == 0 && !(stats->flags & 4)) {
++			stats->flags |= 4;
++			stats->valid |= 0xb;
++			stats->clone_size = stats->purgeable_size = 0;
++		}
++	}
++	return error;
++}
++
+ int
+ vfs_getattr(mount_t mp, struct vfs_attr *vfa, vfs_context_t ctx)
+ {
+@@ -783,6 +865,10 @@
+ 		return error;
+ 	}
+ 	native_storage_one_container(mp, vfa);
++	if (VFSATTR_IS_SUPPORTED(vfa, f_capabilities) && native_storage_measured(mp)) {
++		vfa->f_capabilities.capabilities[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_CLONE_MAPPING;
++		vfa->f_capabilities.valid[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_CLONE_MAPPING;
++	}
+ 
+ 	/*
+ 	 * If we have a filesystem create time, use it to default some others.
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -13574,6 +13574,8 @@
+ #define SET_PACKAGE_EXTENSION_ENTITLEMENT \
+ 	"com.apple.private.kernel.set-package-extensions"
+ 
++extern int native_storage_fsctl(vnode_t vp, u_long cmd, caddr_t data, int options, vfs_context_t ctx);  /* kpi_vfs.c */
++
+ /*
+  * Make a filesystem-specific control call:
+  */
+@@ -13870,7 +13872,7 @@
+ 			goto outdrop;
+ 		}
+ 		/* Invoke the filesystem-specific code */
+-		error = VNOP_IOCTL(vp, cmd, data, (int)options, ctx);
++		error = native_storage_fsctl(vp, cmd, data, (int)options, ctx);
+ 	}
+ 	} /* end switch stmt */
+ 
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -6618,6 +6618,8 @@
+ 	return result;
+ }
+ 
++extern bool native_storage_measurable(void);      /* bsd/vfs/kpi_vfs.c */
++
+ /* Routine io_device_tree_entry_exists_with_name */
+ kern_return_t
+ is_io_device_tree_entry_exists_with_name(
+@@ -6650,6 +6652,9 @@
+ 		*exists = FALSE;
+ 	}
+ 	OSSafeReleaseNULL(iter);
++	if (!*exists && !strcmp(name, "filesystems:e-apfs")) {
++		*exists = native_storage_measurable();
++	}
+ 
+ 	return kIOReturnSuccess;
+ }

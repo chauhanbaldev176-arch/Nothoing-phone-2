@@ -1,0 +1,29 @@
+--- a/src/freedreno/vulkan/tu_knl_darwin.cc
++++ b/src/freedreno/vulkan/tu_knl_darwin.cc
+@@ -37,6 +37,26 @@
+ #include "tu_queue.h"
+ #include "tu_rmv.h"
+ 
++/* Every place here that gives the GPU connection up says why in the kernel's log: after that the program can only be restarted. */
++#undef vk_device_set_lost
++#define vk_device_set_lost(device, ...) \
++   (darwin_say_lost(__VA_ARGS__), _vk_device_set_lost(device, __FILE__, __LINE__, __VA_ARGS__))
++static void __attribute__((format(printf, 1, 2)))
++darwin_say_lost(const char *format, ...)
++{
++   char line[200];
++   int mib[CTL_MAXNAME];
++   size_t count = CTL_MAXNAME;
++   int used = snprintf(line, sizeof(line), "Turnip: GPU connection lost: ");
++   va_list args;
++   va_start(args, format);
++   vsnprintf(line + used, sizeof(line) - used - 1, format, args);
++   va_end(args);
++   strlcat(line, "\n", sizeof(line));
++   if (!sysctlnametomib("kern.diting_diagnostic", mib, &count))
++      (void)sysctl(mib, (u_int)count, NULL, NULL, line, strlen(line));
++}
++
+ /* 'NTNL': first word of a tunnelled call, as served by the driver (NativeAdrenoPublish.cpp). */
+ #define DW_TUNNEL_MAGIC 0x4e544e4cu
+ 

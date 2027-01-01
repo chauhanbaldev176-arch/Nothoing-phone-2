@@ -1,0 +1,58 @@
+Software drawing on pong: a wallpaper the CPU can draw, set through iOS's own preferences.
+The gradient is made and checked by tests/test_pong_software_wallpaper.py.
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10323,6 +10323,52 @@
+ 					printf("DITING_INIT: plain look %u on=%d rc=%d\n", i, software, rc);
+ 				}
+ 			}
++			/*
++			 * pong: iOS's first wallpaper (MercuryPoster) is drawn with Metal and comes out black. With a
++			 * gradient set the way older iOS did, PosterBoard picks its LegacyPoster, drawn by the CPU.
++			 * SBLegacyWallpaperMigrationNeeded makes it set up its wallpapers again: given on one start only,
++			 * so a wallpaper picked later stays.
++			 */
++			{
++#define PONG_WALLPAPER \
++				    "<dict><key>none</key><dict><key>SBWallpaperGradientDataKey</key><data>" \
++				    "YnBsaXN0MDDUAQIDBAUGTE9ZJGFyY2hpdmVyWCRvYmplY3RzVCR0b3BYJHZlcnNpb25fEA9OU0tleWVkQXJjaGl2ZXKvEBAHCBUb" \
++				    "Hi4zODkpOkFGR0hJVSRudWxs1gkKCwwNDg8QERITFFYkY2xhc3NWY29sb3JzWGVuZFBvaW50WWxvY2F0aW9uc1pzdGFydFBvaW50" \
++				    "VHR5cGWAD4AKgA2AC4AMgA7SFhcYGVgkY2xhc3Nlc1okY2xhc3NuYW1lohkaV1VJQ29sb3JYTlNPYmplY3TSFhccHaIdGldOU0Fy" \
++				    "cmF52AkfICEiIyQlJicoKSorLC1cTlNDb2xvclNwYWNlVU5TUkdCV1VJQWxwaGFWVUlCbHVlXxAVVUlDb2xvckNvbXBvbmVudENv" \
++				    "dW50V1VJR3JlZW5VVUlSZWSAAhACTTAuMDUgMC4wNyAwLjIjP/AAAAAAAAAjP8mZmZmZmZoQBCM/seuFHrhR7CM/qZmZmZmZmtgJ" \
++				    "HyAhIiMkJSYnLykwKzEyTjAuMTYgMC4yMiAwLjUyIz/go9cKPXCkIz/MKPXCj1wpIz/EeuFHrhR72AkfICEiIyQlJic0KTUrNjdO" \
++				    "MC41NSAwLjM0IDAuNjIjP+PXCj1wo9cjP9XCj1wo9cMjP+GZmZmZmZojAAAAAAAAAAAjP+AAAAAAAADSCTs8PVpOUy5vYmplY3Rz" \
++				    "gAOjPj9AgASABYAG0gk7PEKjQ0RFgAeACIAJWHswLjUsIDB9WHswLjUsIDF9VWF4aWFs0hYXSkuiSxpfEBVQQlVJV2FsbHBhcGVy" \
++				    "R3JhZGllbnTRTU5Ucm9vdIABEgABhqAACAARABsAJAApADIARABXAF0AagBxAHgAgQCLAJYAmwCdAJ8AoQCjAKUApwCsALUAwADD" \
++				    "AMsA1ADZANwA5AD1AQIBCAEQARcBLwE3AT0BPwFBAU8BWAFhAWMBbAF1AYYBlQGeAacBsAHBAdAB2QHiAesB9AH9AgICDQIPAhMC" \
++				    "FQIXAhkCHgIiAiQCJgIoAjECOgJAAkUCSAJgAmMCaAJqAAAAAAAAAgEAAAAAAAAAUAAAAAAAAAAAAAAAAAAAAm8=" \
++				    "</data></dict></dict>"
++				static const char wallpaper[] =
++				    "<key>SBLockScreenWallpapers</key>" PONG_WALLPAPER
++				    "<key>SBHomeScreenWallpapers</key>" PONG_WALLPAPER;
++				static const char prefs[] = "/private/var/Managed Preferences/mobile/com.apple.springboard.plist";
++				static const char marker[] = "/private/var/db/.pong_software_wallpaper1";
++				static char body[6144];
++				int software = 0, done = 0, rc;
++				vnode_t vp = NULLVP;
++				PE_parse_boot_argn("pong_software_ui", &software, sizeof(software));
++				if (vnode_lookup(marker, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_current()) == 0) {
++					vnode_put(vp);
++					done = 1;
++				}
++				if (software) {
++					snprintf(body, sizeof(body), "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>%s%s</dict></plist>\n",
++					    wallpaper, done ? "" : "<key>SBLegacyWallpaperMigrationNeeded</key><true/>");
++					rc = diting_ios27_write_file(p, scratch, prefs, body, 0, 0, 0644);
++					if (rc == 0 && !done) {
++						rc = diting_ios27_write_file(p, scratch, marker, "", 0, 0, 0644);
++					}
++				} else {
++					rc = diting_ios27_unlink_path(p, scratch, prefs);
++				}
++				printf("DITING_INIT: software wallpaper on=%d done=%d rc=%d\n", software, done, rc);
++			}
+ 			native_gpu_addon_prepare(p, scratch);
+ 			printf("DITING_INIT: gpu-addon files=%d written=%d same=%d fail=%d err=%d ext=%d/%d\n",
+ 			    native_gpu_addon_files, native_gpu_addon_written, native_gpu_addon_same,

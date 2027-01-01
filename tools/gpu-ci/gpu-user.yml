@@ -1,0 +1,69 @@
+# Builds the unsigned GPU user part on a GitHub Mac. Signing and the trust cache are not done here.
+name: gpu-user
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      DITING_CODESIGN: /usr/bin/true  # leaves the files unsigned
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -euo pipefail
+          brew install bison flex glslang llvm@18 ninja
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" -q install meson mako pyyaml packaging
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          echo "DITING_EXTRA_PATH=$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$(brew --prefix llvm@18)/bin" >> "$GITHUB_ENV"
+          echo "DITING_LLVM_AS=$(brew --prefix llvm@18)/bin/llvm-as" >> "$GITHUB_ENV"
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: Pinned open sources
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          get() {
+            git init -q "$1"
+            for wait in 0 30 60 120; do
+              sleep $wait
+              git -C "$1" fetch -q --depth 1 "$2" "$3" && return
+            done
+            return 1
+          }
+          get mesa-git https://gitlab.freedesktop.org/mesa/mesa.git 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+          get m2v-git https://github.com/steelbrain/metal2vulkan.git 624bab3918de5b978e1101517abca2b4fa426565
+          get core https://github.com/UniXNU/UniXNU.git 519d80242a5028ee123447b01bc3b809baed565f
+          git -C core checkout -q FETCH_HEAD
+      - name: Build
+        run: |
+          set -euo pipefail
+          W=$RUNNER_TEMP
+          export PATH="$W/venv/bin:$PATH"
+          python3 scripts/prepare-pong-mesa.py --repository "$W/mesa-git" --out "$W/mesa"
+          python3 scripts/prepare-pong-metal-parity.py --repository "$W/m2v-git" --out "$W/m2v"
+          python3 scripts/build-pong-turnip.py --guest-build 24B156 --mesa "$W/mesa" --abi-directory drivers/DitingAdreno/submit \
+            --tools-directory "$(brew --prefix bison)/bin" --venv "$W/venv" --output-dir "$W/turnip" --jobs 3
+          python3 scripts/build-pong-metal-bridge.py --guest-build 24B156 --translator "$W/m2v" --core "$W/core" \
+            --vulkan-include "$W/mesa/include" --output-dir "$W/bridge"
+          python3 scripts/build-pong-metal-plugin.py --guest-build 24B156 --bridge-directory "$W/bridge" --core "$W/core" \
+            --turnip-library "$W/turnip/src/freedreno/vulkan/libvulkan_freedreno.dylib" --output-dir "$W/plugin"
+          for f in NativeAdrenoMetal DitingMetalBridge.dylib libvulkan_freedreno.dylib; do
+            test "$(lipo -archs "$W/plugin/NativeAdrenoMetal.bundle/$f")" = arm64e
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpu-user-unsigned
+          path: ${{ runner.temp }}/plugin/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs
+          path: ${{ runner.temp }}/*/*.log

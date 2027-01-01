@@ -1,0 +1,12 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -10561,7 +10561,8 @@
+ 	 * it will fail in a spurious  manner.  Need to figure out if this is valid behavior.
+ 	 */
+ 	if ((error = vn_authorize_mkdir(dvp, &nd.ni_cnd, vap, ctx, NULL)) != 0) {
+-		if (error == EACCES || error == EPERM) {
++		/* pong: EROFS too, or a folder that exists (/tmp, /dev) on the read-only system volume is refused and its service never starts */
++		if (error == EACCES || error == EPERM || error == EROFS) {
+ 			int error2;
+ 
+ 			nameidone(&nd);

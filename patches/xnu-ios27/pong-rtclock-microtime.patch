@@ -1,0 +1,19 @@
+Microseconds from a 19.2 MHz timer: 19.2 ticks each, not 19.
+
+From unixnu-elden, xnu-patches/elden-24b156-rtclock-microtime.patch. BSD-2-Clause-Patent; the changed file is APSL-2.0.
+rtclock_usec_divisor is 19200000 / 1000000 = 19, so the microseconds ran 1 % fast, reached 1010526 and stepped back at every
+new second. Users: process and jetsam times, microuptime() and APFS's transaction times.
+
+diff --git a/osfmk/arm/rtclock.c b/osfmk/arm/rtclock.c
+index 58ad17e..b4fc711 100644
+--- a/osfmk/arm/rtclock.c
++++ b/osfmk/arm/rtclock.c
+@@ -468,7 +468,7 @@ absolutetime_to_microtime(uint64_t       abstime,
+ 	*secs = t64 = abstime / rtclock_sec_divisor;
+ 	abstime -= (t64 * rtclock_sec_divisor);
+ 
+-	*microsecs = (uint32_t)(abstime / rtclock_usec_divisor);
++	*microsecs = (uint32_t)((abstime * USEC_PER_SEC) / rtclock_sec_divisor);
+ }
+ 
+ void

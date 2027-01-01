@@ -1,0 +1,16 @@
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+index aebdf6a..ce67f31 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -752,6 +752,11 @@ Boot (
+   if (EFI_ERROR (EfiGetSystemConfigurationTable (&mPongResidentGuid, (VOID **)&Resident))) { Resident = NULL; }
+   if (Resident != NULL) {
+     if (!PongResidentValid (Resident)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
++    // A lone RAMDisk slot and no request ramdisk: the resident image is the only one (restore system).
++    if ((Request->Ramdisk == NULL) && (ResidentOffset == MAX_UINTN) && (RamdiskOffset != MAX_UINTN) && !KeepPacked) {
++      ResidentOffset = RamdiskOffset;
++      RamdiskOffset = MAX_UINTN;
++    }
+     // A resident image needs the RAMDisk slot next to PackedRAMDisk, else XNU would never see it.
+     if ((Resident->ImageBytes != 0) && (ResidentOffset == MAX_UINTN)) { Status = EFI_NOT_FOUND; goto Fail; }
+     WindowSize = Resident->XnuBytes;  // the window PongStage holds replaces darwinboot-memory-size

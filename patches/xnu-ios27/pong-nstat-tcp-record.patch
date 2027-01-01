@@ -1,0 +1,18 @@
+--- a/bsd/net/ntstat.h
++++ b/bsd/net/ntstat.h
+@@ -501,6 +501,7 @@
+ 	uuid_t          euuid;
+ 	uuid_t          vuuid;
+ 	uuid_t          fuuid;
++	uuid_t          pong_reserved_uuid; /* iOS 27.2.1 has 16 bytes more here than this source; its reader never looks at them */
+ 	uid_t           persona_id;
+ 	uid_t           uid;
+ 	union {
+@@ -512,6 +513,7 @@
+ 	uint8_t         fallback_mode;
+ 	uint8_t         reserved[3];
+ } nstat_tcp_descriptor;
++_Static_assert(sizeof(nstat_tcp_descriptor) == 360 && __builtin_offsetof(nstat_tcp_descriptor, persona_id) == 340, "NetworkStatistics of iOS 27.2.1");
+ 
+ typedef struct nstat_tcp_add_param      nstat_udp_add_param;
+ 

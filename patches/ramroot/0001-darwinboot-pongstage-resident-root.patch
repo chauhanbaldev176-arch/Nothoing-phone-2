@@ -1,0 +1,342 @@
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+index 97aba98..aebdf6a 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -16,6 +16,7 @@
+ #include "BootVideo.h"
+ #include "PackedRamdisk.h"
+ #include "WindowSize.h"
++#include "PongResident.h"
+ 
+ #define WINDOW_SIZE  SIZE_256MB
+ #define BLOCK_SIZE   SIZE_2MB
+@@ -38,6 +39,7 @@ typedef struct {
+ } KERNEL;
+ 
+ STATIC EFI_HANDLE  mImage;
++STATIC EFI_GUID    mPongResidentGuid = PONG_RESIDENT_TABLE_GUID;
+ STATIC EFI_HANDLE  mReplacedHandle;
+ STATIC VOID        *mReplacedLoader;
+ UINT64 EFIAPI DarwinCurrentEl (VOID);
+@@ -284,7 +286,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
+ 
+ STATIC
+ BOOLEAN
+-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked)
++AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINTN *ResidentOffset, UINTN *FirmwareOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked)
+ {
+   UINT32 Properties;
+   UINT32 Children;
+@@ -292,6 +294,8 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+   UINTN  Index;
+   UINTN  Path;
+   UINTN  Candidate;
++  UINTN  RawCandidate;
++  UINTN  FirmwareCandidate;
+   UINTN  TrustCandidate;
+   UINTN  AddonCandidate;
+   UINTN  PolicyCandidate;
+@@ -302,6 +306,8 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+   Name = NULL;
+   NameLength = 0;
+   Candidate = MAX_UINTN;
++  RawCandidate = MAX_UINTN;
++  FirmwareCandidate = MAX_UINTN;
+   TrustCandidate = MAX_UINTN;
+   AddonCandidate = MAX_UINTN;
+   PolicyCandidate = MAX_UINTN;
+@@ -322,15 +328,19 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+       Name = Data + *Offset;
+       NameLength = Length;
+     }
+-    if ((AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "RAMDisk") == 0) ||
+-        (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "PackedRAMDisk") == 0)) {
+-      if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "PackedRAMDisk") == 0) {
+-        if (*KeepPacked) { return FALSE; }
+-        *KeepPacked = TRUE;
+-      }
+-      if ((Candidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
++    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "RAMDisk") == 0) {
++      if ((RawCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
++      RawCandidate = *Offset;
++    }
++    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "PackedRAMDisk") == 0) {
++      if (*KeepPacked || (Candidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
++      *KeepPacked = TRUE;
+       Candidate = *Offset;
+     }
++    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "PongFirmware") == 0) {
++      if ((FirmwareCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
++      FirmwareCandidate = *Offset;
++    }
+     if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "TrustCache") == 0) {
+       if ((TrustCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
+       TrustCandidate = *Offset;
+@@ -355,6 +365,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+   if (Depth == 0) { Path = 0; }
+   if ((Depth == 1) && (ParentPath == 0) && (NameLength == 7) && (CompareMem (Name, "chosen", 7) == 0)) { Path = 1; }
+   if ((Depth == 2) && (ParentPath == 1) && (NameLength == 11) && (CompareMem (Name, "memory-map", 11) == 0)) { Path = 2; }
++  // pong: RAMDisk next to PackedRAMDisk is the resident root (md0); PackedRAMDisk takes the request's seed.
++  if ((Path == 2) && (Candidate != MAX_UINTN) && (RawCandidate != MAX_UINTN)) {
++    if (*ResidentOffset != MAX_UINTN) { return FALSE; }
++    *ResidentOffset = RawCandidate;
++  } else if (RawCandidate != MAX_UINTN) {
++    Candidate = RawCandidate;
++  }
++  if (FirmwareCandidate != MAX_UINTN) {
++    if ((Path != 2) || (*FirmwareOffset != MAX_UINTN)) { return FALSE; }
++    *FirmwareOffset = FirmwareCandidate;
++  }
+   if ((Path == 2) && (Candidate != MAX_UINTN)) {
+     if (*RamdiskOffset != MAX_UINTN) { return FALSE; }
+     *RamdiskOffset = Candidate;
+@@ -378,7 +399,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+   }
+   if (Children > (Size - *Offset) / 8) { return FALSE; }
+   for (Index = 0; Index < Children; Index++) {
+-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked)) { return FALSE; }
++    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, ResidentOffset, FirmwareOffset, WindowSize, KeepPacked)) { return FALSE; }
+   }
+   return TRUE;
+ }
+@@ -585,6 +606,19 @@ AllocateWindow (KERNEL *Kernel, UINT64 WindowSize, EFI_PHYSICAL_ADDRESS *Address
+   return Status;
+ }
+ 
++// pong: PongStage already holds the window (EfiLoaderCode, WindowBytes = XnuBytes + 2 MiB) with the
++// root image inside it. Use it as it is: never allocate or free it here.
++STATIC
++EFI_STATUS
++ResidentWindow (KERNEL *Kernel, CONST PONG_RESIDENT_TABLE *Resident, EFI_PHYSICAL_ADDRESS *Address)
++{
++  if (!PongResidentValid (Resident)) { *Address = 0; return EFI_COMPROMISED_DATA; }
++  *Address = Resident->WindowBase + (Kernel->Base & (BLOCK_SIZE - 1));
++  DEBUG ((DEBUG_ERROR, "DARWINBOOT: PongStage window 0x%lx+0x%lx image 0x%lx bytes\n",
++          *Address, Resident->XnuBytes, Resident->ImageBytes));
++  return EFI_SUCCESS;
++}
++
+ STATIC
+ EFI_STATUS
+ EFIAPI
+@@ -628,6 +662,14 @@ Boot (
+   UINTN                           PolicySize;
+   UINTN                           PolicyOffset;
+   UINT64                          PolicyAddress;
++  UINTN                           ResidentOffset;
++  PONG_RESIDENT_TABLE             *Resident;
++  UINT64                          ImageAddress;
++  UINT64                          ImageBytes;
++  VOID                            *Firmware;
++  UINTN                           FirmwareSize;
++  UINTN                           FirmwareOffset;
++  UINT64                          FirmwareAddress;
+   DARWIN_BOOT_ARGS                *Args;
+   EFI_MEMORY_DESCRIPTOR           *Map;
+   UINTN                           Capacity;
+@@ -671,6 +713,11 @@ Boot (
+   AddonSize = 0;
+   Policies = NULL;
+   PolicySize = 0;
++  Resident = NULL;
++  ImageAddress = 0;
++  ImageBytes = 0;
++  Firmware = NULL;
++  FirmwareSize = 0;
+   TreePath = NULL;
+   Map = NULL;
+   Address = 0;
+@@ -695,11 +742,25 @@ Boot (
+   TrustCacheOffset = MAX_UINTN;
+   AddonOffset = MAX_UINTN;
+   PolicyOffset = MAX_UINTN;
++  ResidentOffset = MAX_UINTN;
++  FirmwareOffset = MAX_UINTN;
+   WindowSize = 0;
+   KeepPacked = FALSE;
+-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
++  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &ResidentOffset, &FirmwareOffset, &WindowSize, &KeepPacked) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
++  if (EFI_ERROR (EfiGetSystemConfigurationTable (&mPongResidentGuid, (VOID **)&Resident))) { Resident = NULL; }
++  if (Resident != NULL) {
++    if (!PongResidentValid (Resident)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
++    // A resident image needs the RAMDisk slot next to PackedRAMDisk, else XNU would never see it.
++    if ((Resident->ImageBytes != 0) && (ResidentOffset == MAX_UINTN)) { Status = EFI_NOT_FOUND; goto Fail; }
++    WindowSize = Resident->XnuBytes;  // the window PongStage holds replaces darwinboot-memory-size
++  }
++  if ((ResidentOffset != MAX_UINTN) &&
++      ((U64 ((UINT8 *)Tree + ResidentOffset) != 0) || (U64 ((UINT8 *)Tree + ResidentOffset + 8) != 0))) {
++    Status = EFI_COMPROMISED_DATA;
++    goto Fail;
++  }
+   if (Kernel.Base > MAX_UINT64 - WindowSize) { Status = EFI_LOAD_ERROR; goto Fail; }
+   if (Request->Ramdisk != NULL) {
+     if ((RamdiskOffset == MAX_UINTN) || (U64 ((UINT8 *)Tree + RamdiskOffset) != 0) ||
+@@ -759,18 +820,52 @@ Boot (
+     Status = EFI_COMPROMISED_DATA;
+     goto Fail;
+   }
++  // pong firmware pack (kernel.macho.fwpack, tools/fwpack PFW1): ADSP and Wi-Fi firmware, read by
++  // drivers/DitingPower/PongFwPack.h from /chosen/memory-map/PongFirmware. Only the header is checked.
++  CopyMem (TreePath, Request->KernelPath, Length);
++  StrCatS (TreePath, Length / sizeof (CHAR16) + 11, L".fwpack");
++  Status = ReadFile (Root, TreePath, SIZE_128MB, &Firmware, &FirmwareSize);
++  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) { goto Fail; }
++  if (Firmware != NULL) {
++    if ((FirmwareOffset == MAX_UINTN) || (U64 ((UINT8 *)Tree + FirmwareOffset) != 0) ||
++        (U64 ((UINT8 *)Tree + FirmwareOffset + 8) != 0) || (FirmwareSize < 16) ||
++        (CompareMem (Firmware, "PFW1", 4) != 0) || (U32 ((UINT8 *)Firmware + 8) > FirmwareSize)) {
++      Status = EFI_COMPROMISED_DATA;
++      goto Fail;
++    }
++  } else if (FirmwareOffset != MAX_UINTN) {
++    Status = EFI_COMPROMISED_DATA;
++    goto Fail;
++  }
+   Status = ReadBootVideo (Video);
+   if (EFI_ERROR (Status)) { goto Fail; }
+-  Status = AllocateWindow (&Kernel, WindowSize, &Address);
++  if (Resident != NULL) {
++    Status = ResidentWindow (&Kernel, Resident, &Address);
++  } else {
++    Status = AllocateWindow (&Kernel, WindowSize, &Address);
++  }
+   if (EFI_ERROR (Status)) { goto Fail; }
+   ArgsAddress = ALIGN_VALUE (Address + Kernel.End - Kernel.Base, SIZE_16KB);
++  if ((Resident != NULL) && (Resident->ImageBytes != 0)) {
++    // Kernel and BSS end below the resident image; boot_args, ADT, seed, trust cache, add-ons go above
++    // it, so the image stays below topOfKernelData (XNU md0 maps it with ml_static_ptovirt).
++    ImageAddress = Resident->WindowBase + Resident->ImageOffset;
++    ImageBytes = ALIGN_VALUE (Resident->ImageBytes, SIZE_16KB);
++    if (ArgsAddress > ImageAddress) {
++      Print (L"DARWINBOOT: KERNEL OVER IMAGE: kernel ends 0x%lx, image at 0x%lx\n", ArgsAddress, ImageAddress);
++      Status = EFI_BAD_BUFFER_SIZE;
++      goto Fail;
++    }
++    ArgsAddress = ImageAddress + ImageBytes;
++  }
+   TreeAddress = ArgsAddress + EFI_PAGE_SIZE;
+   RamdiskAddress = ALIGN_VALUE (TreeAddress + TreeSize, EFI_PAGE_SIZE);
+   RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, EFI_PAGE_SIZE);
+   TrustCacheAddress = RamdiskAddress + RamdiskBytes;
+   AddonAddress = ALIGN_VALUE (TrustCacheAddress + TrustCacheSize, SIZE_16KB);
+   PolicyAddress = ALIGN_VALUE (AddonAddress + AddonSize, SIZE_16KB);
+-  Used = ALIGN_VALUE (PolicyAddress + PolicySize, SIZE_16KB) - Address;
++  FirmwareAddress = ALIGN_VALUE (PolicyAddress + PolicySize, SIZE_16KB);
++  Used = ALIGN_VALUE (FirmwareAddress + FirmwareSize, SIZE_16KB) - Address;
+   TrampolineAddress = Address + Used;
+   TrampolineBytes = (UINTN)DarwinEnterEnd - (UINTN)DarwinEnter;
+   if ((TrampolineBytes == 0) || (TrampolineBytes > EFI_PAGE_SIZE)) { Status = EFI_LOAD_ERROR; goto Fail; }
+@@ -780,7 +875,13 @@ Boot (
+     Status = EFI_BAD_BUFFER_SIZE;
+     goto Fail;
+   }
+-  ZeroMem ((VOID *)(UINTN)Address, (UINTN)Used);
++  if (ImageBytes != 0) {
++    // The resident image is neither zeroed nor copied.
++    ZeroMem ((VOID *)(UINTN)Address, (UINTN)(ImageAddress - Address));
++    ZeroMem ((VOID *)(UINTN)ArgsAddress, (UINTN)(Address + Used - ArgsAddress));
++  } else {
++    ZeroMem ((VOID *)(UINTN)Address, (UINTN)Used);
++  }
+   CopyMem ((VOID *)(UINTN)TrampolineAddress, (VOID *)(UINTN)DarwinEnter, TrampolineBytes);
+   FlushRange (TrampolineAddress, TrampolineBytes);
+   __asm__ volatile ("ic iallu\n\tdsb sy\n\tisb" ::: "memory");
+@@ -820,6 +921,20 @@ Boot (
+     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + AddonOffset + 8), AddonSize);
+     FreePool (Addon); Addon = NULL;
+   }
++  if ((ResidentOffset != MAX_UINTN) && (ImageBytes != 0)) {
++    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + ResidentOffset), ImageAddress);
++    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + ResidentOffset + 8), ALIGN_VALUE (Resident->ImageBytes, EFI_PAGE_SIZE));
++  } else if (ResidentOffset != MAX_UINTN) {
++    // Window test or no PongStage: rename the empty slot so XNU makes no md0 of {0, 0}.
++    ZeroMem ((VOID *)(UINTN)(TreeAddress + ResidentOffset - 36), 32);
++    AsciiStrCpyS ((CHAR8 *)(UINTN)(TreeAddress + ResidentOffset - 36), 32, "RAMDisk-absent");
++  }
++  if (Firmware != NULL) {
++    CopyMem ((VOID *)(UINTN)FirmwareAddress, Firmware, FirmwareSize);
++    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + FirmwareOffset), FirmwareAddress);
++    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + FirmwareOffset + 8), FirmwareSize);
++    FreePool (Firmware); Firmware = NULL;
++  }
+   if (Policies != NULL) {
+     CopyMem ((VOID *)(UINTN)PolicyAddress, Policies, PolicySize);
+     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + PolicyOffset), PolicyAddress);
+@@ -867,9 +982,10 @@ Fail:
+   if (TrustCaches != NULL) { FreePool (TrustCaches); }
+   if (Addon != NULL) { FreePool (Addon); }
+   if (Policies != NULL) { FreePool (Policies); }
++  if (Firmware != NULL) { FreePool (Firmware); }
+   if (TreePath != NULL) { FreePool (TreePath); }
+   if (Map != NULL) { FreePool (Map); }
+-  if (Address != 0) { gBS->FreePages (Address, EFI_SIZE_TO_PAGES (WindowSize)); }
++  if ((Address != 0) && (Resident == NULL)) { gBS->FreePages (Address, EFI_SIZE_TO_PAGES (WindowSize)); }
+   Print (L"DARWINBOOT: boot refused: %r; firmware retained\n", Status);
+   return Status;
+ }
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.inf b/DarwinBootPkg/Driver/DarwinBoot.inf
+index 3a90c96..c619972 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.inf
++++ b/DarwinBootPkg/Driver/DarwinBoot.inf
+@@ -10,6 +10,7 @@
+ [Sources]
+   DarwinBoot.c
+   PackedRamdisk.h
++  PongResident.h
+   BootArgs.h
+   BootVideo.h
+   DiagFont.h
+diff --git a/DarwinBootPkg/Driver/PongResident.h b/DarwinBootPkg/Driver/PongResident.h
+new file mode 100644
+index 0000000..84ff217
+--- /dev/null
++++ b/DarwinBootPkg/Driver/PongResident.h
+@@ -0,0 +1,46 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// PongStage -> DarwinBoot hand-off: an EFI configuration table naming the XNU window that
++// PongStage already allocated (EfiLoaderCode) and the root image resident inside it.
++// The same file is added to DarwinBoot by patches/ramroot/0001; tests/test_core.py keeps them equal.
++#ifndef PONG_RESIDENT_H
++#define PONG_RESIDENT_H
++
++// {8fcb6abf-a0c9-41db-85c2-cb7d55cd99bf}
++#define PONG_RESIDENT_TABLE_GUID \
++  { 0x8fcb6abf, 0xa0c9, 0x41db, { 0x85, 0xc2, 0xcb, 0x7d, 0x55, 0xcd, 0x99, 0xbf } }
++
++#define PONG_RESIDENT_MAGIC    0x31534552474e4f50ULL  // "PONGRES1"
++#define PONG_RESIDENT_VERSION  1
++#define PONG_WINDOW_SLACK      0x200000ULL            // the kernel's offset inside a 2 MiB block
++#define PONG_IMAGE_OFFSET      0x8000000ULL           // 128 MiB: kernel, BSS below it (HakiOS RESIDENT_RD_OFFSET)
++#define PONG_IMAGE_TAIL        0x4000000ULL           // 64 MiB kept after the image for args/ADT/seed/trust cache
++#define PONG_IMAGE_MAX         0xFFFFF000ULL          // xnu memdev mdSize is 32-bit pages: (mdSize << 12) must not wrap
++
++typedef struct {
++  unsigned long long Magic;
++  unsigned int       Version;
++  unsigned int       ImageCrc32;   // CRC-32 (IEEE) of the whole image, checked again just before hand-off
++  unsigned long long WindowBase;   // 2 MiB aligned start of the allocation
++  unsigned long long WindowBytes;  // allocated bytes = XnuBytes + PONG_WINDOW_SLACK
++  unsigned long long XnuBytes;     // boot_args MemorySize; replaces the ADT darwinboot-memory-size
++  unsigned long long ImageOffset;  // from WindowBase; PONG_IMAGE_OFFSET
++  unsigned long long ImageBytes;   // 0: window test, no root image (RAMDisk is hidden from XNU)
++} PONG_RESIDENT_TABLE;
++
++// Window-size bound shared with DarwinBoot's DarwinWindowSizeValid (256 MiB..8 GiB, 2 MiB aligned).
++static inline int PongXnuBytesValid(unsigned long long size) {
++  return size >= 0x10000000ULL && size <= 0x200000000ULL && !(size & 0x1fffffULL);
++}
++
++// 1 when the table is self-consistent: window aligned, image inside it with room around it.
++static inline int PongResidentValid(const PONG_RESIDENT_TABLE *t) {
++  if (t->Magic != PONG_RESIDENT_MAGIC || t->Version != PONG_RESIDENT_VERSION) { return 0; }
++  if (!PongXnuBytesValid(t->XnuBytes) || t->WindowBytes != t->XnuBytes + PONG_WINDOW_SLACK) { return 0; }
++  if ((t->WindowBase & 0x1fffffULL) || t->WindowBase > ~0ULL - t->WindowBytes) { return 0; }
++  if (t->ImageBytes == 0) { return t->ImageOffset == 0; }
++  if (t->ImageOffset != PONG_IMAGE_OFFSET || t->ImageBytes > PONG_IMAGE_MAX) { return 0; }
++  // The image ends below XnuBytes - tail, so it stays inside the window whatever the kernel's offset.
++  return t->XnuBytes > PONG_IMAGE_OFFSET + PONG_IMAGE_TAIL &&
++         t->ImageBytes <= t->XnuBytes - PONG_IMAGE_OFFSET - PONG_IMAGE_TAIL;
++}
++#endif

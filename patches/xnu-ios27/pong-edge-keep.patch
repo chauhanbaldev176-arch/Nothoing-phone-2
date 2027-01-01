@@ -1,0 +1,76 @@
+Idle slow cores leave UI work queued for the fast cores, and fast cores spill it later
+(adapted from UniXNU-marble 4b695cf marble-edge-stickiness, BSD-2-Clause-Patent).
+Complements pong-edge-p-pin. Off by default; boot-arg pong_edge_keep=1.
+
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -4633,6 +4633,25 @@
+ 	return true;
+ }
+ 
++#if !defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE
++/*
++ * Buckets an idle E-core may take from a P-pset: UI work (FIXPRI, FG, IN) waits for its own
++ * cores as long as that pset has any available. Off unless pong_edge_keep=1.
++ */
++static int pong_edge_keep = 0;
++
++static inline bitmap_t
++pong_edge_steal_buckets(processor_set_t steal_from_pset, processor_set_t idle_pset, int silo_id, bitmap_t queues)
++{
++	if (pong_edge_keep != 0 && idle_pset->pset_type == PSET_AMP_E &&
++	    steal_from_pset->pset_type == PSET_AMP_P && silo_id != idle_pset->pset_id &&
++	    pset_available_cpu_count(steal_from_pset) > 0) {
++		queues &= ~(BIT(TH_BUCKET_SHARE_DF) - 1);
++	}
++	return queues;
++}
++#endif
++
+ /*
+  * sched_edge_pset_peek_steal_possible()
+  *
+@@ -4659,6 +4678,9 @@
+ 		sched_edge_steal_silo_t steal_silo =
+ 		    sched_edge_steal_silo_from_pset_id((pset_id_t)silo_id, &steal_from_pset->pset_clutch_root);
+ 		bitmap_t populated_queues = os_atomic_load(steal_silo->sess_populated_steal_queues, relaxed);
++#if !defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE
++		populated_queues = pong_edge_steal_buckets(steal_from_pset, idle_pset, silo_id, populated_queues);
++#endif
+ 		int highest_populated_bucket = lsb_first(populated_queues);
+ 		if (highest_populated_bucket != -1) {
+ 			sched_clutch_edge silo_edge =
+@@ -4731,6 +4753,9 @@
+ 		sched_edge_steal_silo_t steal_silo =
+ 		    sched_edge_steal_silo_from_pset_id(silo_id, &steal_from_pset->pset_clutch_root);
+ 		bitmap_t populated_queues = os_atomic_load(steal_silo->sess_populated_steal_queues, relaxed);
++#if !defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE
++		populated_queues = pong_edge_steal_buckets(steal_from_pset, idle_pset, silo_id, populated_queues);
++#endif
+ 		for (int bucket = lsb_first(populated_queues); bucket >= 0; bucket = lsb_next(populated_queues, bucket)) {
+ 			sched_clutch_edge silo_edge = sched_edge_config_get(silo_id, idle_pset->pset_id, bucket);
+ 			if ((silo_edge.sce_steal_allowed == false) && (silo_id != idle_pset->pset_id)) {
+@@ -6370,6 +6395,9 @@
+ 			os_atomic_or(&sched_edge_non_p_core_map, pset->cpu_bitmask, relaxed);
+ 		}
+ 	}
++#if !defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE
++	(void)PE_parse_boot_argn("pong_edge_keep", &pong_edge_keep, sizeof(pong_edge_keep));
++#endif
+ 	/* Build policy table for setting edge weight tunables based on pset types */
+ 	sched_clutch_edge edge_config_defaults[MAX_PSET_TYPES][MAX_PSET_TYPES];
+ 	sched_clutch_edge free_spill = (sched_clutch_edge){.sce_migration_weight = 0, .sce_migration_allowed = 1, .sce_steal_allowed = 1};
+@@ -6446,6 +6474,13 @@
+ 			for (sched_bucket_t bucket = 0; bucket < TH_BUCKET_SCHED_MAX; bucket++) {
+ 				/* Set tunables for an edge based on the pset types at either ends of it */
+ 				sched_clutch_edge edge_config = edge_config_defaults[src_pset->pset_type][dst_pset->pset_type];
++#if !defined(XNU_FILESET_REFERENCE) || !XNU_FILESET_REFERENCE
++				if (pong_edge_keep != 0 && src_pset->pset_type == PSET_AMP_P && dst_pset->pset_type == PSET_AMP_E) {
++					/* us of extra P load before a thread spills: FIXPRI, FG, IN, DF, UT, BG */
++					static const uint32_t pong_edge_keep_us[TH_BUCKET_SCHED_MAX] = { 4000, 4000, 3000, 1500, 500, 0 };
++					edge_config.sce_migration_weight = pong_edge_keep_us[bucket];
++				}
++#endif
+ #if HAS_MCORE && CONFIG_SCHED_PERF_ISLANDS
+ 				if ((src_pset->pset_type == PSET_AMP_M) && (dst_pset->pset_type == PSET_AMP_M)) {
+ 					if (bucket == TH_BUCKET_SHARE_BG) {

@@ -1,0 +1,23 @@
+Allow read-only SYS_getsid (syscall-unix 310) for backboardd in XNU's MACF syscall filter.
+Under NativeMetal, backboardd exits repeatedly with status=0x9 ns=25 code=0xdd (OS_REASON_SANDBOX)
+at svc #0x80 immediately after "Sandbox: backboardd(PID) deny(1) syscall-unix 310".
+
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -159,9 +159,13 @@
+ 
+ #if CONFIG_MACF
+ 	if (__improbable(proc_syscall_filter_mask(proc) != NULL && !bitstr_test(proc_syscall_filter_mask(proc), syscode))) {
+-		error = mac_proc_check_syscall_unix(proc, syscode);
+-		if (error) {
+-			goto skip_syscall;
++		if (syscode == SYS_getsid && strcmp(proc->p_comm, "backboardd") == 0) {
++			/* pong: NativeMetal triggers read-only getsid(2) in backboardd; skip sandbox kill. */
++		} else {
++			error = mac_proc_check_syscall_unix(proc, syscode);
++			if (error) {
++				goto skip_syscall;
++			}
+ 		}
+ 	}
+ #endif /* CONFIG_MACF */
